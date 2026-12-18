@@ -14,37 +14,39 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-8 border-b border-rule pb-5">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <header className="page-enter mb-10">
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
+          <h1 className="text-[2rem] sm:text-[2.5rem]">{title}</h1>
           {meta ? (
-            <p className="mb-2 font-sans text-[0.8125rem] text-muted">{meta}</p>
+            <p className="mt-2 font-sans text-[0.8125rem] text-muted">{meta}</p>
           ) : null}
-          <h1 className="text-[2rem] leading-[1.05] sm:text-[2.4rem]">{title}</h1>
+          {description ? (
+            <p className="mt-3 max-w-[62ch] text-[0.9375rem] leading-relaxed text-ink-soft">
+              {description}
+            </p>
+          ) : null}
         </div>
         {actions ? (
           <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>
         ) : null}
       </div>
-      {description ? (
-        <p className="mt-3 max-w-[62ch] text-[0.9375rem] leading-relaxed text-ink-soft">
-          {description}
-        </p>
-      ) : null}
-    </div>
+    </header>
   );
 }
 
 export function StatusBadge({ status }: { status: string }) {
-  const styles =
-    status === "active"
-      ? "border-forest/40 text-forest bg-forest-wash"
-      : status === "lobby"
-        ? "border-rule text-ink-soft bg-transparent"
-        : "border-rule-soft text-muted bg-transparent";
-
   return (
-    <span className={clsx("badge", styles)}>
+    <span
+      className={clsx(
+        "badge",
+        status === "active"
+          ? "text-forest-deep"
+          : status === "lobby"
+            ? "text-ink-soft"
+            : "text-muted",
+      )}
+    >
       <span
         className={clsx(
           "h-1.5 w-1.5 rounded-full",
@@ -70,13 +72,15 @@ export function StatRow({
   items: { label: string; value: string | number; hint?: string }[];
 }) {
   return (
-    <dl className="rule-top mt-2 grid grid-cols-2 gap-x-6 gap-y-4 py-4 sm:grid-cols-4">
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-5 py-2 sm:grid-cols-4">
       {items.map((item) => (
         <div key={item.label}>
           <dt className="font-sans text-xs text-muted">{item.label}</dt>
-          <dd className="mt-1 font-data text-[1.5rem] leading-none">{item.value}</dd>
+          <dd className="mt-1.5 font-data text-[1.6rem] font-semibold leading-none">
+            {item.value}
+          </dd>
           {item.hint ? (
-            <p className="mt-1 font-sans text-xs text-muted">{item.hint}</p>
+            <p className="mt-1.5 font-sans text-xs text-muted">{item.hint}</p>
           ) : null}
         </div>
       ))}
@@ -94,14 +98,14 @@ export function EmptyState({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="border-l border-rule py-3 pl-5">
+    <div className="py-3">
       <h3 className="text-lg">{title}</h3>
       {description ? (
         <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-ink-soft">
           {description}
         </p>
       ) : null}
-      {children ? <div className="mt-3">{children}</div> : null}
+      {children ? <div className="mt-4">{children}</div> : null}
     </div>
   );
 }
@@ -114,15 +118,15 @@ export function Banner({
   children: React.ReactNode;
 }) {
   const styles = {
-    info: "border-forest/30 bg-forest-wash text-forest-deep",
-    warning: "border-rule bg-ink-wash text-ink",
-    danger: "border-pencil/40 bg-pencil-wash text-pencil",
+    info: "bg-forest-wash text-forest-deep",
+    warning: "bg-ink-wash text-ink",
+    danger: "bg-pencil-wash text-pencil",
   }[tone];
 
   return (
     <div
       className={clsx(
-        "border-l-2 px-4 py-2.5 font-sans text-sm leading-relaxed",
+        "rounded-sm px-4 py-2.5 font-sans text-sm leading-relaxed",
         styles,
       )}
     >

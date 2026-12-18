@@ -14,33 +14,70 @@ export function currentSchoolYear(now = new Date()): string {
   return month >= 9 ? `${year}/${year + 1}` : `${year - 1}/${year}`;
 }
 
+const MONTHS = [
+  "jan",
+  "feb",
+  "mar",
+  "apr",
+  "maj",
+  "jun",
+  "jul",
+  "avg",
+  "sep",
+  "okt",
+  "nov",
+  "dec",
+];
+
+/**
+ * Datum dijelimo ručno iz `en-GB` dijelova: bosanski locale nije isti u
+ * Node ICU-u i u svakom browseru, pa bi server i klijent dali različit tekst
+ * i izazvali hydration mismatch.
+ */
+function dateParts(value: Date | string) {
+  const date = typeof value === "string" ? new Date(value) : value;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: SCHOOL_TZ,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+
+  return {
+    year: get("year"),
+    month: Number(get("month")),
+    day: get("day"),
+    hour: get("hour"),
+    minute: get("minute"),
+  };
+}
+
+function formattedDate(value: Date | string): string {
+  const { year, month, day } = dateParts(value);
+  return `${day}. ${MONTHS[month - 1] ?? ""} ${year}.`;
+}
+
 export function formatDateTime(value: Date | string | null | undefined): string {
   if (!value) return "—";
-  const date = typeof value === "string" ? new Date(value) : value;
-  return new Intl.DateTimeFormat("bs-BA", {
-    timeZone: SCHOOL_TZ,
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
+  const { hour, minute } = dateParts(value);
+  return `${formattedDate(value)} u ${hour}:${minute}`;
 }
 
 export function formatDate(value: Date | string | null | undefined): string {
   if (!value) return "—";
-  const date = typeof value === "string" ? new Date(value) : value;
-  return new Intl.DateTimeFormat("bs-BA", {
-    timeZone: SCHOOL_TZ,
-    dateStyle: "medium",
-  }).format(date);
+  return formattedDate(value);
 }
 
 export function formatTime(value: Date | string | null | undefined): string {
   if (!value) return "—";
-  const date = typeof value === "string" ? new Date(value) : value;
-  return new Intl.DateTimeFormat("bs-BA", {
-    timeZone: SCHOOL_TZ,
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  const { hour, minute } = dateParts(value);
+  return `${hour}:${minute}`;
 }
 
 export function formatDuration(seconds: number): string {

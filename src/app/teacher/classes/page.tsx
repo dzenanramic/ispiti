@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { and, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { Plus } from "lucide-react";
@@ -52,7 +53,6 @@ export default async function ClassesPage({
   return (
     <>
       <PageHeader
-        meta="Nastava"
         title="Odjeljenja"
         description="Svako odjeljenje ima spisak učenika, svoje testove i pregled uspjeha."
       />
@@ -65,7 +65,7 @@ export default async function ClassesPage({
 
       <form
         action={createClassAction}
-        className="sheet mb-6 flex flex-col gap-3 p-4 sm:flex-row sm:items-end"
+        className="surface mb-8 flex flex-col gap-3 p-4 sm:flex-row sm:items-end"
       >
         <div className="flex-1">
           <label htmlFor="name" className="label">
@@ -92,8 +92,8 @@ export default async function ClassesPage({
           description="Dodaj prvo odjeljenje iznad, pa zalijepi spisak učenika."
         />
       ) : (
-        <ul className="border-t border-rule">
-          {classRows.map((cls) => {
+        <ul className="stagger-list">
+          {classRows.map((cls, index) => {
             const studentCount = studentRows.filter(
               (student) => student.classId === cls.id,
             ).length;
@@ -107,22 +107,26 @@ export default async function ClassesPage({
             );
 
             return (
-              <li key={cls.id} className="border-b border-rule-soft">
+              <li
+                key={cls.id}
+                className="border-b border-rule-soft last:border-0"
+                style={{ "--row": Math.min(index, 7) } as CSSProperties}
+              >
                 <Link
                   href={`/teacher/classes/${cls.id}`}
-                  className="group grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 py-4 transition-colors hover:text-forest-deep"
+                  className="group grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 py-4 transition-colors ease-out hover:text-forest-deep"
                 >
                   <span className="min-w-0">
-                    <span className="block truncate text-[1.35rem] leading-tight">
+                    <span className="block truncate text-lg font-semibold leading-tight">
                       {cls.name}
                     </span>
-                    <span className="mt-0.5 block font-sans text-xs text-muted">
+                    <span className="mt-0.5 block text-xs text-muted">
                       {cls.schoolYear}
                       {user.role === "admin" ? ` · ${cls.teacherName}` : ""} ·{" "}
                       {studentCount} učenika · {testCount} {testWord(testCount)}
                     </span>
                   </span>
-                  <span className="font-sans text-xs text-ink-soft">
+                  <span className="text-xs text-ink-soft">
                     {activeTest ? "test je otvoren" : "bez otvorenog testa"}
                   </span>
                 </Link>
@@ -132,8 +136,8 @@ export default async function ClassesPage({
         </ul>
       )}
 
-      <p className="mt-6 font-sans text-xs text-muted">
-        Odjeljenja se ne brišu. Učenika koji napusti razred deaktiviraj — historija
+      <p className="mt-8 text-xs text-muted">
+        Odjeljenja se ne brišu. Deaktiviraj učenika koji je otišao — historija
         testova ostaje sačuvana.
       </p>
     </>

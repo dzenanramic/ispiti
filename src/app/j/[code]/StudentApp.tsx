@@ -21,6 +21,7 @@ import {
   UserRound,
   WifiOff,
 } from "lucide-react";
+import type { CSSProperties } from "react";
 import { clsx } from "clsx";
 import { MatchingPairs } from "@/components/MatchingPairs";
 import { MultiBlankHadith } from "@/components/MultiBlankHadith";
@@ -227,6 +228,7 @@ export function StudentApp({ code }: { code: string }) {
       : window.localStorage.getItem(attemptStorageKey(code)),
   );
   const [selected, setSelected] = useState<Student | null>(null);
+  const [closingSelected, setClosingSelected] = useState(false);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [claiming, setClaiming] = useState(false);
@@ -828,23 +830,32 @@ export function StudentApp({ code }: { code: string }) {
 
   const visibleStudents = boundStudent ? [boundStudent] : filteredStudents;
 
+  function dismissSelected() {
+    if (closingSelected) return;
+    setClosingSelected(true);
+    window.setTimeout(() => {
+      setSelected(null);
+      setClosingSelected(false);
+    }, 160);
+  }
+
   return (
     <div className="flex min-h-dvh flex-col bg-paper">
-      <header className="border-b border-rule bg-lift/70">
+      <header className="border-b border-rule bg-lift">
         <div className="mx-auto flex w-full max-w-lg items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2">
-            <span className="grid h-7 w-7 place-items-center rounded-xs bg-forest text-paper">
+            <span className="grid h-7 w-7 place-items-center rounded-xs bg-forest text-white">
               <UserRound className="h-3.5 w-3.5" />
             </span>
-            <span className="text-sm font-semibold tracking-tight">Ispiti</span>
+            <span className="text-sm font-semibold">Ispiti</span>
           </div>
-          <span className="font-data text-xs tracking-[0.16em] text-muted">
+          <span className="font-data text-xs text-muted">
             {code}
           </span>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4 py-5">
+      <main className="page-enter mx-auto flex w-full max-w-lg flex-1 flex-col px-4 py-5">
         {phase === "loading" ? (
           <div className="flex flex-1 flex-col items-center justify-center py-16 text-muted">
             <Loader2 className="h-6 w-6 animate-spin" />
@@ -853,7 +864,7 @@ export function StudentApp({ code }: { code: string }) {
         ) : null}
 
         {phase === "error" ? (
-          <div className="card p-6 text-center">
+          <div className="surface p-6 text-center">
             <AlertCircle className="mx-auto h-8 w-8 text-pencil" />
             <h1 className="mt-3 text-lg font-semibold">Test nije dostupan</h1>
             <p className="mt-1.5 text-sm text-muted">
@@ -875,7 +886,7 @@ export function StudentApp({ code }: { code: string }) {
         ) : null}
 
         {phase === "closed" ? (
-          <div className="card p-6 text-center">
+          <div className="surface p-6 text-center">
             <Clock className="mx-auto h-9 w-9 text-muted" />
             <h1 className="mt-3 text-lg font-semibold">Test je završen</h1>
             <p className="mt-1.5 text-sm leading-relaxed text-muted">
@@ -886,7 +897,7 @@ export function StudentApp({ code }: { code: string }) {
         ) : null}
 
         {phase === "submitted" ? (
-          <div className="card p-8 text-center">
+          <div className="surface p-8 text-center">
             <span className="mx-auto grid h-14 w-14 place-items-center rounded-none bg-forest-wash text-forest">
               <CheckCircle2 className="h-7 w-7" />
             </span>
@@ -919,13 +930,13 @@ export function StudentApp({ code }: { code: string }) {
         {phase === "pick" && join ? (
           <div>
             <div className="text-center">
-              <p className="font-sans text-xs text-forest">
-                {join.session.className}
-              </p>
-              <h1 className="mt-1 text-xl font-semibold tracking-tight">
+              <h1 className="text-[1.7rem]">
                 {join.session.quizTitle}
               </h1>
-              <p className="mt-1 text-sm text-muted">
+              <p className="mt-1 text-xs font-medium text-forest">
+                {join.session.className}
+              </p>
+              <p className="mt-2 text-sm text-muted">
                 {boundStudent
                   ? "Ovaj telefon je vezan za tvoje ime."
                   : "Izaberi svoje ime sa spiska."}
@@ -933,14 +944,14 @@ export function StudentApp({ code }: { code: string }) {
             </div>
 
             {boundStudent ? (
-              <div className="mt-4 rounded-sm border border-forest/30 bg-forest-wash px-3 py-2.5 text-forest-deep">
-                <p className="font-sans text-[0.7rem] text-forest">
+              <div className="mt-4 rounded-sm bg-forest-wash px-3 py-2.5 text-forest-deep">
+                <p className="text-[0.7rem] text-forest">
                   Ime na ovom telefonu
                 </p>
                 <p className="mt-0.5 text-base font-semibold">
                   {boundStudent.name}
                 </p>
-                <p className="mt-1 text-[0.72rem] leading-relaxed text-forest-deep/80">
+                <p className="mt-1 text-[0.72rem] leading-relaxed text-forest-deep">
                   Ime je trajno vezano za ovaj telefon u ovom odjeljenju. Ako
                   ovo nije tvoje ime, javi nastavniku — samo on može osloboditi
                   uređaj.
@@ -949,14 +960,14 @@ export function StudentApp({ code }: { code: string }) {
             ) : null}
 
             {join.session.status === "active" ? (
-              <div className="mt-4 flex items-start gap-2 rounded-sm border border-rule bg-ink-wash px-3 py-2 text-xs text-ink-soft">
+              <div className="mt-4 flex items-start gap-2 rounded-sm bg-ink-wash px-3 py-2 text-xs text-ink-soft">
                 <Timer className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 Test je već počeo — pridruži se odmah, vrijeme ide.
               </div>
             ) : null}
 
             {error ? (
-              <div className="mt-4 flex items-start gap-2 rounded-sm border border-pencil/40 bg-pencil-wash px-3 py-2 text-xs text-pencil">
+              <div className="mt-4 flex items-start gap-2 rounded-sm bg-pencil-wash px-3 py-2 text-xs text-pencil">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 {error}
               </div>
@@ -975,8 +986,8 @@ export function StudentApp({ code }: { code: string }) {
               </div>
             ) : null}
 
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {visibleStudents.map((student) => {
+            <div className="stagger-list mt-4 grid grid-cols-2 gap-2">
+              {visibleStudents.map((student, studentIndex) => {
                 const locked = student.taken || student.boundElsewhere;
                 return (
                   <button
@@ -984,20 +995,21 @@ export function StudentApp({ code }: { code: string }) {
                     type="button"
                     disabled={locked || claiming}
                     onClick={() => setSelected(student)}
+                    style={{ "--row": Math.min(studentIndex, 7) } as CSSProperties}
                     className={clsx(
-                      "flex min-h-11 items-center justify-between gap-2 rounded-sm border px-3 py-2.5 text-left text-sm transition-colors",
+                      "flex min-h-11 items-center justify-between gap-2 rounded-sm border px-3 py-2.5 text-left text-sm transition ease-out active:scale-[0.97]",
                       locked
-                        ? "cursor-not-allowed border-rule bg-paper text-muted opacity-70"
-                        : "border-rule bg-lift font-medium hover:border-forest/40 hover:bg-forest-wash/30",
+                        ? "cursor-not-allowed border-rule bg-paper text-muted"
+                        : "border-rule bg-lift font-medium hover:border-forest hover:bg-forest-wash",
                     )}
                   >
                     <span className="min-w-0 truncate">{student.name}</span>
                     {student.taken ? (
-                      <span className="shrink-0 font-sans text-[0.65rem] text-muted">
+                      <span className="shrink-0 text-[0.65rem] text-muted">
                         zauzeto
                       </span>
                     ) : student.boundElsewhere ? (
-                      <span className="shrink-0 font-sans text-[0.65rem] text-muted">
+                      <span className="shrink-0 text-[0.65rem] text-muted">
                         vezano
                       </span>
                     ) : (
@@ -1032,9 +1044,8 @@ export function StudentApp({ code }: { code: string }) {
         ) : null}
 
         {phase === "lobby" ? (
-          <div className="card p-8 text-center">
+          <div className="surface p-8 text-center">
             <span className="relative mx-auto flex h-14 w-14 items-center justify-center">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-none bg-forest-wash" />
               <span className="relative grid h-14 w-14 place-items-center rounded-none bg-forest-wash text-forest">
                 <Timer className="h-6 w-6" />
               </span>
@@ -1043,8 +1054,8 @@ export function StudentApp({ code }: { code: string }) {
             <p className="mt-2 text-sm leading-relaxed text-muted">
               Nastavnik će pokrenuti test. Tajmer kreće za sve u isto vrijeme.
             </p>
-            <div className="mt-5 rounded-sm border border-rule bg-paper/60 px-3 py-2.5">
-              <p className="font-sans text-[0.7rem] text-muted">
+            <div className="mt-5 rounded-sm bg-paper-deep px-3 py-2.5">
+              <p className="text-[0.7rem] text-muted">
                 Prijavljen kao
               </p>
               <p className="mt-0.5 text-sm font-semibold">
@@ -1066,7 +1077,7 @@ export function StudentApp({ code }: { code: string }) {
 
         {phase === "active" ? (
           <div className="-mx-4 -my-5 flex flex-1 flex-col">
-            <div className="sticky top-0 z-20 border-b border-rule bg-paper/95 px-4 pb-2 pt-3 backdrop-blur">
+            <div className="sticky top-0 z-20 border-b border-rule bg-paper px-4 pb-2 pt-3">
               <div className="mx-auto flex w-full max-w-lg items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate text-[0.72rem] font-medium text-muted">
@@ -1078,12 +1089,12 @@ export function StudentApp({ code }: { code: string }) {
                 </div>
                 <div
                   className={clsx(
-                    "flex shrink-0 items-center gap-1.5 border px-2.5 py-1 font-data text-sm font-semibold tabular-nums",
+                    "flex shrink-0 items-center gap-1.5 px-2.5 py-1 font-data text-sm font-semibold tabular-nums",
                     remainingSeconds !== null && remainingSeconds <= 15
-                      ? "border-pencil/40 bg-pencil-wash text-pencil"
+                      ? "bg-pencil-wash text-pencil"
                       : remainingSeconds !== null && remainingSeconds <= 60
-                        ? "border-rule bg-ink-wash text-ink-soft"
-                        : "border-rule bg-lift text-ink",
+                        ? "bg-ink-wash text-ink-soft"
+                        : "bg-paper-deep text-ink",
                   )}
                 >
                   <Clock className="h-3.5 w-3.5" />
@@ -1094,7 +1105,7 @@ export function StudentApp({ code }: { code: string }) {
               </div>
               <div className="mx-auto mt-2 h-1 w-full max-w-lg overflow-hidden rounded-none bg-rule">
                 <div
-                  className="h-full rounded-none bg-forest transition-all duration-300"
+                  className="h-full rounded-none bg-forest transition-all duration-300 ease-in-out"
                   style={{
                     width: `${questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0}%`,
                   }}
@@ -1104,37 +1115,37 @@ export function StudentApp({ code }: { code: string }) {
 
             <div className="mx-auto w-full max-w-lg flex-1 px-4 py-4">
               {error ? (
-                <div className="mb-3 flex items-start gap-2 rounded-sm border border-pencil/40 bg-pencil-wash px-3 py-2 text-xs text-pencil">
+                <div className="mb-3 flex items-start gap-2 rounded-sm bg-pencil-wash px-3 py-2 text-xs text-pencil">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   {error}
                 </div>
               ) : null}
 
-              <div className="mb-3 rounded-sm border border-pencil/30 bg-pencil-wash px-3 py-2 text-[0.72rem] leading-relaxed text-pencil">
+              <div className="mb-3 rounded-sm bg-pencil-wash px-3 py-2 text-[0.72rem] leading-relaxed text-pencil">
                 Ne napuštaj ovu stranicu. Ako se vratiš na test, on se
                 automatski predaje.
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {questions.map((question, index) => {
                   const value = answers[question.id];
                   const arabic = isArabic(question.prompt);
                   const [before, after] = splitClozePrompt(question.prompt);
 
                   return (
-                    <section key={question.id} className="card p-4">
+                    <section key={question.id} className="surface p-4">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-sans text-[0.7rem] text-muted">
+                        <span className="text-[0.7rem] text-muted">
                           Pitanje {index + 1} od {questions.length}
                         </span>
-                        <span className="badge border-rule bg-paper text-muted">
+                        <span className="text-[0.7rem] text-muted">
                           {typeLabel(question.type)}
                         </span>
                       </div>
 
                       {question.type === "matching" ? (
                         <>
-                          <p className="mt-2 text-[15px] leading-relaxed" dir="auto">
+                          <p className="font-reading mt-2 text-[1.05rem] leading-relaxed" dir="auto">
                             {question.prompt}
                           </p>
                           <MatchingPairs
@@ -1168,7 +1179,7 @@ export function StudentApp({ code }: { code: string }) {
                       ) : question.type === "cloze" ? (
                         <p
                           className={clsx(
-                            "mt-2 text-[15px] leading-relaxed",
+                            "font-reading mt-2 text-[1.05rem] leading-relaxed",
                             arabic && "font-arabic text-[17px]",
                           )}
                           dir="auto"
@@ -1176,10 +1187,10 @@ export function StudentApp({ code }: { code: string }) {
                           {before}
                           <span
                             className={clsx(
-                              "mx-1 inline-flex min-w-20 items-center justify-center rounded-md border-b-2 px-2 py-0.5 align-baseline text-sm font-semibold",
+                              "mx-1 inline-flex min-w-20 items-center justify-center rounded-sm border-b-2 px-2 py-0.5 align-baseline text-sm font-semibold",
                               value !== undefined
                                 ? "border-forest bg-forest-wash text-forest-deep"
-                                : "border-rule bg-paper text-muted",
+                                : "border-rule bg-paper-deep text-muted",
                             )}
                           >
                             {value !== undefined
@@ -1191,7 +1202,7 @@ export function StudentApp({ code }: { code: string }) {
                       ) : (
                         <p
                           className={clsx(
-                            "mt-2 text-[15px] leading-relaxed",
+                            "font-reading mt-2 text-[1.05rem] leading-relaxed",
                             arabic && "font-arabic text-[17px]",
                           )}
                           dir="auto"
@@ -1216,10 +1227,10 @@ export function StudentApp({ code }: { code: string }) {
                                   type="button"
                                   onClick={() => saveAnswer(question, option.value)}
                                   className={clsx(
-                                    "flex min-h-11 items-center justify-center gap-2 rounded-sm border px-3 py-2.5 text-sm font-semibold transition-colors",
+                                    "flex min-h-11 items-center justify-center gap-2 rounded-sm border px-3 py-2.5 text-sm font-semibold transition ease-out active:scale-[0.97]",
                                     active
                                       ? "border-forest bg-forest-wash text-forest-deep"
-                                      : "border-rule bg-lift text-ink hover:border-forest/60",
+                                      : "border-rule bg-lift text-ink hover:border-forest",
                                   )}
                                 >
                                   {active ? "•" : null}
@@ -1246,10 +1257,10 @@ export function StudentApp({ code }: { code: string }) {
                                   dir="auto"
                                   onClick={() => saveAnswer(question, optionIndex)}
                                   className={clsx(
-                                    "flex min-h-11 items-center gap-2.5 rounded-sm border px-3 py-2.5 text-left text-sm transition-colors",
+                                    "flex min-h-11 items-center gap-2.5 rounded-sm border px-3 py-2.5 text-left text-sm transition ease-out active:scale-[0.97]",
                                     active
                                       ? "border-forest bg-forest-wash font-semibold text-forest-deep"
-                                      : "border-rule bg-lift hover:border-forest/40",
+                                      : "border-rule bg-lift hover:border-forest",
                                     isArabic(option) && "font-arabic text-[16px]",
                                   )}
                                 >
@@ -1258,8 +1269,8 @@ export function StudentApp({ code }: { code: string }) {
                                       className={clsx(
                                         "grid h-6 w-6 shrink-0 place-items-center border font-data text-[0.72rem]",
                                         active
-                                          ? "border-forest bg-forest text-paper"
-                                          : "border-rule-soft bg-paper text-muted",
+                                          ? "border-forest bg-forest text-white"
+                                          : "border-rule bg-paper text-muted",
                                       )}
                                     >
                                       {String.fromCharCode(65 + optionIndex)}.
@@ -1290,14 +1301,20 @@ export function StudentApp({ code }: { code: string }) {
               </div>
 
               <div className="mt-4 flex items-center justify-between gap-2 text-[0.72rem]">
-                <span className="inline-flex items-center gap-1.5 text-muted">
+                <span
+                  key={saveState}
+                  className={clsx(
+                    "inline-flex items-center gap-1.5",
+                    saveState === "saved" ? "pulse-once text-forest" : "text-muted",
+                  )}
+                >
                   {saveState === "saving" ? (
                     <>
                       <Loader2 className="h-3 w-3 animate-spin" /> Čuva se…
                     </>
                   ) : saveState === "saved" ? (
                     <>
-                      <Check className="h-3 w-3 text-forest" /> Sačuvano
+                      <Check className="h-3 w-3" /> Sačuvano
                     </>
                   ) : saveState === "error" ? (
                     <>
@@ -1321,13 +1338,13 @@ export function StudentApp({ code }: { code: string }) {
               </div>
             </div>
 
-            <div className="sticky bottom-0 border-t border-rule bg-paper/95 px-4 py-3 backdrop-blur safe-bottom">
+            <div className="sticky bottom-0 border-t border-rule bg-paper px-4 py-3 safe-bottom">
               <div className="mx-auto flex w-full max-w-lg items-center gap-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold">
                     {answeredCount}/{questions.length} odgovoreno
                   </p>
-                  <p className="text-[10px] text-muted">
+                  <p className="text-[0.7rem] text-muted">
                     {remainingSeconds !== null && remainingSeconds <= 60
                       ? "Požuri — ostalo je manje od minute."
                       : "Ne napuštaj stranicu — vraćanje predaje test."}
@@ -1352,22 +1369,33 @@ export function StudentApp({ code }: { code: string }) {
         ) : null}
       </main>
 
-      <footer className="px-4 py-4 text-center text-[10px] text-muted">
+      <footer className="px-4 py-4 text-center text-xs text-muted">
         Test uživo · odgovori se čuvaju odmah · kod {code}
       </footer>
 
       {selected ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/45 p-4 sm:items-center">
+        <div
+          className={clsx(
+            "fixed inset-0 z-50 flex items-end justify-center bg-ink/50 p-4 sm:items-center",
+            closingSelected ? "backdrop-out" : "backdrop-in",
+          )}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) dismissSelected();
+          }}
+        >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirm-name"
-            className="w-full max-w-sm rounded-sm bg-lift p-5 shadow-xl"
+            className={clsx(
+              "surface w-full max-w-sm p-5",
+              closingSelected ? "dialog-out" : "dialog-in",
+            )}
           >
             <p id="confirm-name" className="text-sm text-muted">
               Prijavljuješ se kao
             </p>
-            <p className="mt-1 text-xl font-semibold tracking-tight">
+            <p className="mt-1 text-xl font-semibold">
               {selected.name}
             </p>
             <p className="mt-2 text-xs leading-relaxed text-muted">
@@ -1378,7 +1406,7 @@ export function StudentApp({ code }: { code: string }) {
             <div className="mt-5 grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setSelected(null)}
+                onClick={dismissSelected}
                 className="btn btn-secondary"
                 disabled={claiming}
               >

@@ -111,8 +111,8 @@ export function MultiBlankHadith({
         })}
       </p>
 
-      <div className="mt-3 rounded-sm border border-rule bg-paper p-2">
-        <p className="mb-1.5 px-1 text-[0.68rem] font-semibold uppercase tracking-wide text-muted">
+      <div className="mt-3 bg-paper-deep p-2.5">
+        <p className="mb-1.5 px-1 text-[0.7rem] font-medium text-muted">
           Banka riječi · {filled}/{blanks}
         </p>
         <div className="flex flex-wrap gap-1.5">
@@ -126,12 +126,12 @@ export function MultiBlankHadith({
                 disabled={disabled || !option.trim()}
                 onClick={() => place(optionIndex)}
                 className={clsx(
-                  "min-h-9 rounded-sm border px-2.5 py-1 text-sm transition-colors",
+                  "min-h-9 rounded-sm border px-2.5 py-1 text-sm transition ease-out active:scale-[0.97]",
                   ARABIC_RE.test(option) && "font-arabic text-[16px]",
                   isUsed
-                    ? "border-forest/40 bg-forest-wash text-forest-deep"
-                    : "border-rule bg-lift text-ink hover:border-forest/60 active:bg-forest-wash",
-                  disabled && "opacity-60",
+                    ? "border-forest bg-forest-wash text-forest-deep"
+                    : "border-rule bg-lift text-ink hover:border-forest",
+                  disabled && "cursor-not-allowed text-muted",
                 )}
                 aria-pressed={isUsed}
               >
@@ -174,18 +174,18 @@ function BlankPicker({
       className={clsx(
         // `relative` drži oznaku (n) kao apsolutno pozicioniranu, van toka
         // teksta — tako je bidi algoritam nikad ne odvoji od praznine.
-        "relative mx-1 inline-flex min-h-9 min-w-14 items-center justify-center whitespace-nowrap rounded-sm border-b-2 px-2 pt-2 pb-0.5 align-middle leading-tight",
+        "relative mx-1 inline-flex min-h-9 min-w-14 items-center justify-center whitespace-nowrap rounded-sm border-b-2 px-2 pt-2 pb-0.5 align-middle leading-tight transition-colors ease-out",
         active && !filled
-          ? "border-forest bg-forest-wash text-forest-deep ring-2 ring-forest/25"
+          ? "border-forest bg-forest-wash text-forest-deep ring-2 ring-forest"
           : filled
-            ? "border-forest/60 bg-forest-wash/60 text-forest-deep"
-            : "border-rule bg-paper/70 text-muted hover:border-forest/50",
+            ? "border-forest bg-forest-wash text-forest-deep"
+            : "border-rule bg-paper-deep text-muted hover:border-forest",
       )}
     >
       {label ? (
         <span
           aria-hidden="true"
-          className="absolute left-1 top-0 font-data text-[0.6rem] leading-none text-muted/80"
+          className="absolute left-1 top-0 font-data text-[0.6rem] leading-none text-muted"
         >
           ({label})
         </span>

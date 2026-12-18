@@ -229,17 +229,17 @@ export function SessionConsole({
   }
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[21rem_minmax(0,1fr)]">
-      <div className="space-y-5">
-        <section className="sheet p-5">
-          <div className="flex items-center justify-between">
+    <div className="grid gap-8 lg:grid-cols-[20rem_minmax(0,1fr)]">
+      <div className="space-y-8">
+        <section>
+          <div className="mb-4 flex items-center justify-between">
             <h2 className="section-title">Ulaz za učenike</h2>
             {session.joinLocked ? (
-              <span className="font-sans text-xs text-pencil">ulaz zaključan</span>
+              <span className="text-xs text-pencil">ulaz zaključan</span>
             ) : null}
           </div>
 
-          <div className="mt-4 flex justify-center rounded-sm border border-rule bg-lift p-3">
+          <div className="surface flex justify-center p-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={qrDataUrl}
@@ -250,22 +250,22 @@ export function SessionConsole({
             />
           </div>
 
-          <p className="mt-4 text-center font-sans text-xs text-muted">Kod za ulaz</p>
-          <p className="mt-1 text-center font-data text-[2rem] font-semibold tracking-[0.18em] text-forest-deep">
+          <p className="mt-4 text-center text-xs text-muted">Kod za ulaz</p>
+          <p className="mt-1 text-center font-data text-[2rem] font-semibold tracking-[0.12em] text-forest-deep">
             {session.code}
           </p>
 
-          <div className="mt-4 rounded-sm border border-rule bg-paper/60 px-3 py-2">
+          <div className="mt-4 bg-paper-deep px-3 py-2">
             <p className="truncate font-data text-[0.72rem] text-muted">{joinUrl}</p>
             <div className="mt-1.5 flex items-center justify-between gap-2">
               <CopyButton
                 value={joinUrl}
-                className="inline-flex items-center gap-1 text-[0.72rem] font-semibold text-forest hover:text-forest-deep"
+                className="inline-flex items-center gap-1 text-[0.72rem] font-semibold text-forest transition-colors ease-out hover:text-forest-deep"
               />
               <Link
                 href={joinUrl}
                 target="_blank"
-                className="inline-flex items-center gap-1 text-[0.72rem] font-semibold text-muted hover:text-ink"
+                className="inline-flex items-center gap-1 text-[0.72rem] font-semibold text-muted transition-colors ease-out hover:text-ink"
               >
                 Otvori <ExternalLink className="h-3 w-3" />
               </Link>
@@ -278,29 +278,25 @@ export function SessionConsole({
           </p>
         </section>
 
-        <section className="sheet p-5">
-          <div className="flex items-center justify-between">
+        <section>
+          <div className="mb-4 flex items-center justify-between">
             <h2 className="section-title">Status</h2>
             <StatusBadge status={session.status} />
           </div>
 
-          <dl className="mt-4 grid grid-cols-2 gap-3">
-            <div className="rounded-sm bg-paper/70 px-3 py-2.5">
-              <dt className="font-sans text-[0.7rem] text-muted">
-                Ušlo
-              </dt>
-              <dd className="mt-0.5 text-lg font-semibold tabular-nums">
+          <dl className="grid grid-cols-2 gap-6">
+            <div>
+              <dt className="text-[0.7rem] text-muted">Ušlo</dt>
+              <dd className="mt-0.5 font-data text-lg font-semibold tabular-nums">
                 {joined.length}
                 <span className="text-xs font-normal text-muted">
                   /{session.totalStudents}
                 </span>
               </dd>
             </div>
-            <div className="rounded-sm bg-paper/70 px-3 py-2.5">
-              <dt className="font-sans text-[0.7rem] text-muted">
-                Predalo
-              </dt>
-              <dd className="mt-0.5 text-lg font-semibold tabular-nums">
+            <div>
+              <dt className="text-[0.7rem] text-muted">Predalo</dt>
+              <dd className="mt-0.5 font-data text-lg font-semibold tabular-nums">
                 {submitted.length}
                 <span className="text-xs font-normal text-muted">
                   /{joined.length}
@@ -373,10 +369,10 @@ export function SessionConsole({
                       : "bg-forest-wash text-forest-deep",
                 )}
               >
-                <p className="text-[10px] font-bold tracking-[0.12em] opacity-70">
+                <p className="text-[0.7rem] font-medium">
                   Preostalo
                 </p>
-                <p className="font-mono text-3xl font-bold tabular-nums">
+                <p className="font-data text-3xl font-semibold tabular-nums">
                   {remainingSeconds !== null
                     ? formatDuration(remainingSeconds)
                     : "—"}
@@ -435,17 +431,17 @@ export function SessionConsole({
 
       <div className="space-y-5">
         {error ? (
-          <div className="flex items-center gap-2 rounded-sm border border-rule bg-ink-wash px-3.5 py-2.5 text-xs text-ink">
+          <div className="flex items-center gap-2 rounded-sm bg-ink-wash px-3.5 py-2.5 text-xs text-ink">
             <AlertCircle className="h-4 w-4 shrink-0" />
             {error}
           </div>
         ) : null}
 
-        <section className="sheet overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule px-5 py-4">
+        <section>
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
             <div>
               <h2 className="section-title">Učionica</h2>
-              <p className="text-xs text-muted">
+              <p className="mt-0.5 text-xs text-muted">
                 {session.className} · {session.quizTitle}
               </p>
             </div>
@@ -464,11 +460,11 @@ export function SessionConsole({
           <div className="overflow-x-auto">
             <table className="w-full min-w-[30rem] border-collapse text-sm">
               <thead>
-                <tr className="border-b border-rule bg-paper/60 text-left font-sans text-[0.7rem] text-muted">
-                  <th className="px-4 py-2 font-bold">Učenik</th>
-                  <th className="px-3 py-2 font-bold">Status</th>
-                  <th className="px-3 py-2 text-center font-bold">Odgovori</th>
-                  <th className="px-3 py-2 text-center font-bold">Bodovi</th>
+                <tr className="border-b border-rule text-left text-[0.7rem] text-muted">
+                  <th className="py-2 pl-4 pr-4 font-semibold">Učenik</th>
+                  <th className="px-3 py-2 font-semibold">Status</th>
+                  <th className="px-3 py-2 text-center font-semibold">Odgovori</th>
+                  <th className="px-3 py-2 text-center font-semibold">Bodovi</th>
                   <th className="w-10 px-2 py-2" />
                 </tr>
               </thead>
@@ -500,12 +496,12 @@ export function SessionConsole({
                             className={clsx(
                               "badge",
                               isManual
-                                ? "border-rule bg-paper text-muted"
+                                ? "text-muted"
                                 : leftSubmitted || leftWhileActive
-                                  ? "border-pencil/40 bg-pencil-wash text-pencil"
+                                  ? "text-pencil"
                                   : isSubmitted
-                                    ? "border-forest/30 bg-forest-wash text-forest-deep"
-                                    : "border-rule bg-ink-wash text-ink-soft",
+                                    ? "text-forest-deep"
+                                    : "text-ink-soft",
                             )}
                             title={
                               leftTest
@@ -607,10 +603,10 @@ export function SessionConsole({
             </table>
           </div>
 
-          <div className="border-t border-rule bg-paper/50 px-5 py-3">
-            <div className="h-px bg-rule">
+          <div className="mt-4 bg-paper-deep px-4 py-3">
+            <div className="h-0.5 bg-rule">
               <div
-                className="h-px bg-forest transition-all duration-500"
+                className="h-0.5 bg-forest transition-all duration-300 ease-in-out"
                 style={{
                   width: `${
                     session.totalStudents > 0

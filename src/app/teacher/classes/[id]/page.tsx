@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -8,7 +9,6 @@ import {
   Trophy,
   UserMinus,
   UserPlus,
-  Users,
 } from "lucide-react";
 import { db } from "@/db";
 import { attempts, classes, quizzes, sessions, students, teachers } from "@/db/schema";
@@ -140,50 +140,48 @@ export default async function ClassPage({
       />
 
       {errorMessage ? (
-        <div className="mb-5 border-l-2 border-pencil bg-pencil-wash px-4 py-2 font-sans text-sm text-pencil">
+        <div className="mb-5 rounded-sm bg-pencil-wash px-4 py-2 text-sm text-pencil">
           {errorMessage}
         </div>
       ) : null}
 
-      <div className="mb-6 flex gap-1 border-b border-rule text-sm">
+      <div className="mb-8 flex gap-1 border-b border-rule text-sm">
         <span className="border-b-2 border-forest px-3 py-2 font-semibold text-forest">
           Učenici i testovi
         </span>
         <Link
           href={`/teacher/classes/${cls.id}/grades`}
           data-nav-link="true"
-          className="px-3 py-2 text-muted transition-colors hover:text-ink"
+          className="px-3 py-2 text-muted transition-colors ease-out hover:text-ink"
         >
           Uspjeh
         </Link>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-        <section className="sheet overflow-hidden">
-          <div className="flex items-center justify-between border-b border-rule px-5 py-4">
-            <div>
-              <h2 className="section-title">Spisak učenika</h2>
-              <p className="text-xs text-muted">
-                {activeStudents.length} aktivnih
-                {inactiveStudents.length > 0
-                  ? ` · ${inactiveStudents.length} neaktivnih`
-                  : ""}
-              </p>
-            </div>
-            <Users className="h-4 w-4 text-muted" />
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <section>
+          <div className="mb-3">
+            <h2 className="section-title">Spisak učenika</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              {activeStudents.length} aktivnih
+              {inactiveStudents.length > 0
+                ? ` · ${inactiveStudents.length} neaktivnih`
+                : ""}
+            </p>
           </div>
 
           <div className="max-h-[26rem] overflow-y-auto">
             {activeStudents.length === 0 ? (
-              <div className="p-5 text-sm text-muted">
+              <div className="py-3 text-sm text-muted">
                 Spisak je prazan. Zalijepi imena ispod.
               </div>
             ) : (
-              <ul className="divide-y divide-rule-soft">
+              <ul className="stagger-list divide-y divide-rule-soft">
                 {activeStudents.map((student, index) => (
                   <li
                     key={student.id}
-                    className="flex items-center gap-3 px-5 py-2.5 text-sm"
+                    className="flex items-center gap-3 py-2.5 text-sm"
+                    style={{ "--row": Math.min(index, 7) } as CSSProperties}
                   >
                     <span className="w-5 text-right text-xs tabular-nums text-muted">
                       {index + 1}.
@@ -205,7 +203,7 @@ export default async function ClassPage({
 
           <form
             action={addStudentsAction.bind(null, cls.id)}
-            className="border-t border-rule bg-paper/50 p-4"
+            className="surface mt-4 p-4"
           >
             <label htmlFor="names" className="label">
               Dodaj učenike
@@ -229,7 +227,7 @@ export default async function ClassPage({
           </form>
 
           {inactiveStudents.length > 0 ? (
-            <details className="border-t border-rule px-4 py-3">
+            <details className="mt-3 px-0 py-2">
               <summary className="cursor-pointer text-xs font-semibold text-muted">
                 Neaktivni učenici ({inactiveStudents.length})
               </summary>
@@ -252,20 +250,20 @@ export default async function ClassPage({
           ) : null}
         </section>
 
-        <section className="sheet overflow-hidden">
-          <div className="border-b border-rule px-5 py-4">
+        <section>
+          <div className="mb-3">
             <h2 className="section-title">Testovi ovog odjeljenja</h2>
-            <p className="text-xs text-muted">
+            <p className="mt-0.5 text-xs text-muted">
               Pet minuta po testu · bodovi se sabiraju u pregledu uspjeha.
             </p>
           </div>
 
           {openSession ? (
-            <div className="border-b border-rule bg-forest-wash/60 p-4">
-              <p className="text-[0.95rem] leading-snug">
+            <div className="rounded-sm bg-forest-wash p-4">
+              <p className="text-[0.95rem] font-medium leading-snug">
                 Test je već otvoren: {openSession.quizTitle}
               </p>
-              <p className="mt-0.5 font-sans text-xs text-ink-soft">
+              <p className="mt-0.5 text-xs text-ink-soft">
                 {openSession.status === "active"
                   ? "Tajmer je u toku."
                   : "Učenici mogu ulaziti sa kodom."}{" "}
@@ -284,25 +282,23 @@ export default async function ClassPage({
               </Link>
             </div>
           ) : quizRows.length === 0 ? (
-            <div className="p-5">
-              <EmptyState
-                title="Nema spremnih kvizova"
-                description="Napravi kviz za ovaj razred, pa se vrati ovdje da pokreneš test."
+            <EmptyState
+              title="Nema spremnih kvizova"
+              description="Napravi kviz za ovaj razred, pa se vrati ovdje da pokreneš test."
+            >
+              <Link
+                href={`/teacher/quizzes/new?classId=${cls.id}`}
+                data-nav-link="true"
+                className="btn btn-primary"
               >
-                <Link
-                  href={`/teacher/quizzes/new?classId=${cls.id}`}
-                  data-nav-link="true"
-                  className="btn btn-primary"
-                >
-                  <Plus className="h-4 w-4" />
-                  Napravi kviz
-                </Link>
-              </EmptyState>
-            </div>
+                <Plus className="h-4 w-4" />
+                Napravi kviz
+              </Link>
+            </EmptyState>
           ) : (
             <form
               action={createSessionAction}
-              className="border-b border-rule bg-paper/50 p-4"
+              className="surface p-4"
             >
               <input type="hidden" name="classId" value={cls.id} />
               <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_7.5rem]">
@@ -335,7 +331,7 @@ export default async function ClassPage({
                   </select>
                 </div>
               </div>
-              <div className="mt-3 flex items-center justify-between gap-3">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[0.72rem] text-muted">
                   Sesija se otvara odmah, a tajmer kreće kad pritisneš „Počni“.
                 </p>
@@ -348,9 +344,9 @@ export default async function ClassPage({
           )}
 
           {sessionRows.length === 0 ? (
-            <div className="p-5 text-sm text-muted">Još nema održanih testova.</div>
+            <p className="mt-5 text-sm text-muted">Još nema održanih testova.</p>
           ) : (
-            <ul className="divide-y divide-rule-soft">
+            <ul className="mt-4 divide-y divide-rule-soft">
               {sessionRows.map((session) => {
                 const sessionAttempts = attemptRows.filter(
                   (attempt) => attempt.sessionId === session.id,
@@ -369,7 +365,7 @@ export default async function ClassPage({
                     <Link
                       href={`/teacher/sessions/${session.id}`}
                       data-nav-link="true"
-                      className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-paper/60"
+                      className="flex items-center gap-3 py-3.5 transition-colors ease-out hover:bg-paper-deep"
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">
@@ -385,7 +381,7 @@ export default async function ClassPage({
                         <span className="block text-sm font-semibold tabular-nums">
                           {average === null ? "—" : average.toFixed(1)}
                         </span>
-                        <span className="block font-sans text-[0.7rem] text-muted">
+                        <span className="block text-[0.7rem] text-muted">
                           prosjek
                         </span>
                       </span>

@@ -53,9 +53,7 @@ export function Brand({
       aria-label="Ispiti — početna"
     >
       <PlaqueMark className={clsx("h-6 w-6", inverted ? "text-paper" : "text-forest")} />
-      <span className="text-[1.35rem] font-semibold leading-none tracking-tight">
-        Ispiti
-      </span>
+      <span className="text-[1.3rem] font-semibold leading-none">Ispiti</span>
     </Link>
   );
 }

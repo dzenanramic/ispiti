@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { db } from "@/db";
@@ -6,19 +7,6 @@ import { classes, quizzes, sessions, students, teachers } from "@/db/schema";
 import { PageHeader, StatRow, EmptyState } from "@/components/ui";
 import { requireUser } from "@/lib/guard";
 import { formatDateTime, currentSchoolYear } from "@/lib/format";
-
-function greeting(): string {
-  const hour = Number(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Europe/Sarajevo",
-      hour: "numeric",
-      hour12: false,
-    }).format(new Date()),
-  );
-  if (hour < 10) return "Dobro jutro";
-  if (hour < 17) return "Dobar dan";
-  return "Dobro veče";
-}
 
 export const metadata = { title: "Početna" };
 
@@ -115,7 +103,7 @@ export default async function TeacherHomePage() {
     <>
       <PageHeader
         meta={`Školska godina ${currentSchoolYear()}`}
-        title={`${greeting()}, ${firstName}.`}
+        title={`Esselamu alejkum, ${firstName}`}
         actions={
           <>
             <Link href="/teacher/quizzes/new" className="btn btn-primary">
@@ -144,7 +132,7 @@ export default async function TeacherHomePage() {
       {openSession ? (
         <Link
           href={`/teacher/sessions/${openSession.id}`}
-          className="group mt-6 flex flex-col gap-1 border-l-2 border-forest py-2 pl-4 transition-colors hover:bg-forest-wash/50 sm:flex-row sm:items-center sm:justify-between"
+          className="group mt-7 flex flex-col gap-1 rounded-sm bg-forest-wash px-4 py-3.5 transition-colors ease-out hover:bg-ink-wash sm:flex-row sm:items-center sm:justify-between"
         >
           <div>
             <p className="text-lg leading-snug">
@@ -168,7 +156,7 @@ export default async function TeacherHomePage() {
 
       <div className="mt-10 grid gap-12 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <section>
-          <h2 className="section-title border-b border-rule pb-2">Zadnji testovi</h2>
+          <h2 className="section-title mb-2">Zadnji testovi</h2>
 
           {recentSessions.length === 0 ? (
             <div className="mt-4">
@@ -182,26 +170,30 @@ export default async function TeacherHomePage() {
               </EmptyState>
             </div>
           ) : (
-            <ul>
-              {recentSessions.map((session) => (
-                <li key={session.id} className="border-b border-rule-soft">
+            <ul className="stagger-list">
+              {recentSessions.map((session, index) => (
+                <li
+                  key={session.id}
+                  className="border-b border-rule-soft last:border-0"
+                  style={{ "--row": Math.min(index, 7) } as CSSProperties}
+                >
                   <Link
                     href={`/teacher/sessions/${session.id}`}
-                    className="grid grid-cols-[1fr_auto] items-baseline gap-3 py-2.5 transition-colors hover:text-forest-deep"
+                    className="grid grid-cols-[1fr_auto] items-baseline gap-3 py-3 transition-colors ease-out hover:text-forest-deep"
                   >
                     <span className="min-w-0">
                       <span className="block truncate text-[1.0625rem]">
                         {session.quizTitle}
                       </span>
-                      <span className="block truncate font-sans text-xs text-muted">
+                      <span className="block truncate text-xs text-muted">
                         {session.className} · {formatDateTime(session.createdAt)}
                       </span>
                     </span>
                     <span
                       className={
                         session.status === "active"
-                          ? "font-sans text-xs text-forest"
-                          : "font-sans text-xs text-muted"
+                          ? "text-xs text-forest"
+                          : "text-xs text-muted"
                       }
                     >
                       {session.status === "active"
@@ -219,21 +211,21 @@ export default async function TeacherHomePage() {
 
         <aside className="space-y-10">
           <section>
-            <h2 className="section-title border-b border-rule pb-2">Odjeljenja</h2>
+            <h2 className="section-title mb-2">Odjeljenja</h2>
             {classRows.length === 0 ? (
-              <p className="mt-3 font-sans text-sm text-muted">
+              <p className="mt-3 text-sm text-muted">
                 Dodaj prvo odjeljenje na stranici Odjeljenja.
               </p>
             ) : (
               <ul>
                 {classRows.map((cls) => (
-                  <li key={cls.id} className="border-b border-rule-soft">
+                  <li key={cls.id} className="border-b border-rule-soft last:border-0">
                     <Link
                       href={`/teacher/classes/${cls.id}`}
-                      className="flex items-baseline justify-between gap-3 py-2.5 transition-colors hover:text-forest-deep"
+                      className="flex items-baseline justify-between gap-3 py-3 transition-colors ease-out hover:text-forest-deep"
                     >
                       <span className="truncate">{cls.name}</span>
-                      <span className="font-sans text-xs text-muted">
+                      <span className="text-xs text-muted">
                         {
                           studentRows.filter((student) => student.classId === cls.id)
                             .length
@@ -248,8 +240,8 @@ export default async function TeacherHomePage() {
           </section>
 
           <section>
-            <h2 className="section-title border-b border-rule pb-2">Kako ide test</h2>
-            <ol className="mt-3 space-y-3 font-sans text-sm leading-relaxed text-ink-soft">
+            <h2 className="section-title mb-3">Kako ide test</h2>
+            <ol className="space-y-3 text-sm leading-relaxed text-ink-soft">
               {[
                 "Pripremi kviz — formom ili lijepljenjem teksta.",
                 "Otvori test u odjeljenju i pokaži kod na projektoru.",

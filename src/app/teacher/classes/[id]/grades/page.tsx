@@ -186,8 +186,8 @@ export default async function SuccessPage({
         ]}
       />
 
-      <div className="sheet overflow-hidden">
-        <div className="flex items-center justify-between border-b border-rule px-5 py-4">
+      <div className="mt-8">
+        <div className="mb-4 flex items-center justify-between">
           <div>
             <h2 className="section-title">Uspjeh po testovima</h2>
             <p className="text-xs text-muted">
@@ -198,14 +198,14 @@ export default async function SuccessPage({
         </div>
 
         {studentRows.length === 0 ? (
-          <div className="p-5">
+          <div className="py-3">
             <EmptyState
               title="Nema učenika na spisku"
               description="Dodaj učenike na stranici odjeljenja, pa se vrati ovdje."
             />
           </div>
         ) : gradedSessions.length === 0 ? (
-          <div className="p-5">
+          <div className="py-3">
             <EmptyState
               title="Još nema završenih testova"
               description="Kada učenici riješe bar jedan test, ovdje se pojavi njihov uspjeh."
@@ -215,12 +215,12 @@ export default async function SuccessPage({
           <div className="overflow-x-auto">
             <table className="w-full min-w-[36rem] border-collapse text-sm">
               <thead>
-                <tr className="border-b border-rule bg-paper/60 text-left font-sans text-[0.7rem] text-muted">
-                  <th className="sticky left-0 z-10 bg-paper/95 px-4 py-2.5 font-bold">
+                <tr className="border-b border-rule text-left text-[0.7rem] text-muted">
+                  <th className="sticky left-0 z-10 bg-paper py-2.5 pl-4 pr-4 font-semibold">
                     Učenik
                   </th>
                   {gradedSessions.map((session) => (
-                    <th key={session.id} className="px-3 py-2.5 text-center font-bold">
+                    <th key={session.id} className="px-3 py-2.5 text-center font-semibold">
                       <span className="block max-w-[8rem] truncate normal-case tracking-normal text-ink">
                         {session.quizTitle}
                       </span>
@@ -229,14 +229,14 @@ export default async function SuccessPage({
                       </span>
                     </th>
                   ))}
-                  <th className="px-3 py-2.5 text-center font-bold">Ukupno</th>
-                  <th className="px-3 py-2.5 font-bold">Uspjeh</th>
+                  <th className="px-3 py-2.5 text-center font-semibold">Ukupno</th>
+                  <th className="px-3 py-2.5 font-semibold">Uspjeh</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map(({ student, cells, totalScore, pct }) => (
                   <tr key={student.id} className="border-b border-rule last:border-0">
-                    <td className="sticky left-0 z-10 bg-lift px-4 py-3 font-medium">
+                    <td className="sticky left-0 z-10 bg-paper px-4 py-3 font-medium">
                       <span className="block max-w-[13rem] truncate">
                         {student.name}
                       </span>

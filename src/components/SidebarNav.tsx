@@ -51,7 +51,7 @@ export function SidebarNav({
               href={item.href}
               aria-current={active ? "page" : undefined}
               className={clsx(
-                "font-sans transition-colors",
+                "font-sans transition-colors ease-out",
                 variant === "sidebar"
                   ? clsx(
                       "border-l py-[0.3rem] pl-3 text-[0.9375rem] leading-snug",

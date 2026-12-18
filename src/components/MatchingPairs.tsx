@@ -94,12 +94,8 @@ export function MatchingPairs({
   return (
     <div className="mt-2">
       <div className="grid grid-cols-2 gap-2">
-        <p className="text-[0.68rem] font-semibold uppercase tracking-wide text-muted">
-          Lijevo
-        </p>
-        <p className="text-[0.68rem] font-semibold uppercase tracking-wide text-muted">
-          Desno
-        </p>
+        <p className="text-[0.7rem] font-medium text-muted">Lijevo</p>
+        <p className="text-[0.7rem] font-medium text-muted">Desno</p>
       </div>
 
       <div className="mt-1 grid grid-cols-2 gap-2">
@@ -117,13 +113,13 @@ export function MatchingPairs({
                 onClick={() => tapLeft(index)}
                 dir="auto"
                 className={clsx(
-                  "flex min-h-11 w-full items-center gap-1.5 rounded-sm border px-2 py-2 text-left text-sm transition-colors",
+                  "flex min-h-11 w-full items-center gap-1.5 rounded-sm border px-2 py-2 text-left text-sm transition ease-out active:scale-[0.97]",
                   rtl && "font-arabic text-[15px]",
                   active
-                    ? "border-forest bg-forest-wash ring-2 ring-forest/25"
+                    ? "border-forest bg-forest-wash ring-2 ring-forest"
                     : linked
-                      ? "border-forest/50 bg-forest-wash/60 text-forest-deep"
-                      : "border-rule bg-lift hover:border-forest/50",
+                      ? "border-forest bg-forest-wash text-forest-deep"
+                      : "border-rule bg-lift hover:border-forest",
                 )}
                 aria-pressed={active}
               >
@@ -150,11 +146,11 @@ export function MatchingPairs({
                 onClick={() => tapRight(pairIndex)}
                 dir="auto"
                 className={clsx(
-                  "flex min-h-11 w-full items-center gap-1.5 rounded-sm border px-2 py-2 text-left text-sm transition-colors",
+                  "flex min-h-11 w-full items-center gap-1.5 rounded-sm border px-2 py-2 text-left text-sm transition ease-out active:scale-[0.97]",
                   rtl && "font-arabic text-[15px]",
                   heldBy >= 0
-                    ? "border-forest/50 bg-forest-wash/60 text-forest-deep"
-                    : "border-rule bg-lift hover:border-forest/50",
+                    ? "border-forest bg-forest-wash text-forest-deep"
+                    : "border-rule bg-lift hover:border-forest",
                 )}
               >
                 <span className="min-w-0 flex-1">{pair.right}</span>

@@ -1,25 +1,26 @@
 @import "tailwindcss";
 
 @theme {
-  --color-paper: #f2ede3;
-  --color-paper-deep: #e9e2d4;
-  --color-lift: #f8f5ee;
-  --color-ink: #1d1a15;
-  --color-ink-soft: #4f4a3f;
-  --color-muted: #7c7465;
-  --color-rule: #d8cfbd;
-  --color-rule-soft: #e5ded1;
-  --color-forest: #1b4a3b;
-  --color-forest-deep: #123429;
-  --color-forest-wash: #e2e9e2;
-  --color-pencil: #c3412c;
-  --color-pencil-wash: #f6e4de;
-  --color-ink-wash: #e9e4d8;
-  --font-serif: var(--font-cormorant), "Iowan Old Style", "Palatino Linotype",
+  --color-paper: #f7f7f3;
+  --color-paper-deep: #eeefe9;
+  --color-lift: #ffffff;
+  --color-ink: #171a17;
+  --color-ink-soft: #444a44;
+  --color-muted: #646c64;
+  --color-rule: #d5d8d0;
+  --color-rule-soft: #e5e7e0;
+  --color-forest: #17533d;
+  --color-forest-deep: #0f3829;
+  --color-forest-wash: #e4eee7;
+  --color-pencil: #b23a2a;
+  --color-pencil-wash: #f8e8e3;
+  --color-ink-wash: #e9ece6;
+  --font-serif: var(--font-source-serif), "Iowan Old Style", "Palatino Linotype",
     Georgia, serif;
   --font-sans: var(--font-arimo), ui-sans-serif, system-ui, sans-serif;
   --radius-xs: 2px;
-  --radius-sm: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
 }
 
 @layer base {
@@ -31,20 +32,27 @@
   body {
     background-color: var(--color-paper);
     color: var(--color-ink);
-    font-family: var(--font-serif);
-    font-size: 1.0625rem;
-    line-height: 1.6;
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
 
-  h1,
-  h2,
-  h3 {
+  h1 {
     font-family: var(--font-serif);
     font-weight: 600;
-    letter-spacing: -0.012em;
-    line-height: 1.12;
+    letter-spacing: 0;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+
+  h2,
+  h3 {
+    font-family: var(--font-sans);
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1.25;
     text-wrap: balance;
   }
 
@@ -64,41 +72,62 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  button:not(:disabled):active {
+    transform: scale(0.97);
+  }
+
   :focus-visible {
     outline: 2px solid var(--color-forest);
     outline-offset: 2px;
-    border-radius: 1px;
+    border-radius: 2px;
   }
 
   ::placeholder {
-    color: #a39a88;
-    font-style: italic;
+    color: #6f756d;
+    font-style: normal;
+    opacity: 1;
   }
 
   input,
   textarea,
-  select {
+  select,
+  button {
     font-family: inherit;
+  }
+
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
 }
 
 @layer components {
-  /* Duboki list: ploha sa jedva vidljivim okvirom, bez sjene. */
+  /* Sadržaj je ravan list; grupe nosi hijerarhija, ne okviri. */
   .sheet {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+
+  /* Bijela ploha samo za obrasce i stvari koje stvarno treba izdvojiti. */
+  .surface {
     background: var(--color-lift);
-    border: 1px solid var(--color-rule-soft);
-    border-radius: var(--radius-sm);
+    border: 0;
+    border-radius: var(--radius-md);
   }
 
   .section-title {
-    font-family: var(--font-serif);
-    font-size: 1.25rem;
-    font-weight: 600;
-    line-height: 1.2;
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1.3;
   }
 
   .rule-top {
-    border-top: 1px solid var(--color-rule);
+    border-top: 0;
   }
 
   .field,
@@ -107,7 +136,7 @@
   .select {
     width: 100%;
     border: 1px solid var(--color-rule);
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
     background: var(--color-lift);
     padding: 0.5rem 0.65rem;
     font-family: var(--font-sans);
@@ -115,14 +144,14 @@
     line-height: 1.4;
     color: var(--color-ink);
     transition:
-      border-color 0.15s ease,
-      background 0.15s ease;
+      border-color 150ms ease-out,
+      box-shadow 150ms ease-out,
+      background-color 150ms ease-out;
   }
 
   .textarea {
     resize: vertical;
     min-height: 5rem;
-    padding: 0.55rem 0.65rem;
   }
 
   .field:focus,
@@ -131,7 +160,7 @@
   .select:focus {
     outline: none;
     border-color: var(--color-forest);
-    background: #fff;
+    background: var(--color-lift);
     box-shadow: 0 0 0 1px var(--color-forest);
   }
 
@@ -155,20 +184,25 @@
     align-items: center;
     justify-content: center;
     gap: 0.45rem;
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
     border: 1px solid transparent;
     padding: 0.5rem 0.95rem;
     font-family: var(--font-sans);
     font-size: 0.875rem;
-    font-weight: 500;
+    font-weight: 600;
     line-height: 1.2;
     min-height: 2.4rem;
     cursor: pointer;
     transition:
-      background 0.15s ease,
-      border-color 0.15s ease,
-      color 0.15s ease;
+      background-color 150ms ease-out,
+      border-color 150ms ease-out,
+      color 150ms ease-out,
+      transform 120ms ease-out;
     text-align: center;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
   }
 
   .btn:disabled {
@@ -178,7 +212,7 @@
 
   .btn-primary {
     background: var(--color-forest);
-    color: #f5f1e8;
+    color: #ffffff;
     border-color: var(--color-forest);
   }
 
@@ -223,22 +257,23 @@
     display: block;
     margin-bottom: 0.3rem;
     font-family: var(--font-sans);
-    font-size: 0.75rem;
-    font-weight: 500;
-    letter-spacing: 0.02em;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0;
     color: var(--color-ink-soft);
   }
 
+  /* Status i oznake su tekst, ne ukrasni okviri. */
   .badge {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--color-rule);
+    border: 0;
+    border-radius: 0;
     background: transparent;
-    padding: 0.1rem 0.4rem;
+    padding: 0;
     font-family: var(--font-sans);
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     font-weight: 500;
     color: var(--color-muted);
     white-space: nowrap;
@@ -247,7 +282,7 @@
   .link {
     font-family: var(--font-sans);
     font-size: 0.8125rem;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--color-forest);
     text-decoration: underline;
     text-decoration-thickness: 1px;
@@ -257,6 +292,12 @@
 
   .link:hover {
     text-decoration-color: var(--color-forest);
+  }
+
+  .font-reading {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    letter-spacing: 0;
   }
 
   /* Numeracija u margini — stvarni redni broj pitanja, ne ukras. */
@@ -285,24 +326,91 @@
   }
 }
 
-@media print {
-  .no-print {
-    display: none !important;
-  }
-
-  body {
-    background: #fff;
-  }
-}
-
+/* Jedan ulazak po stranici, kratko i bez odlaganja. */
 @keyframes enter {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes clip-in {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dialog-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.95);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes pulse-once {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes icon-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
   }
 }
 
@@ -315,6 +423,54 @@
   }
 }
 
+.page-enter {
+  animation: enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.clip-reveal {
+  animation: clip-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.pulse-once {
+  animation: pulse-once 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dialog-in {
+  transform-origin: center bottom;
+  animation: dialog-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dialog-out {
+  transform-origin: center bottom;
+  animation: dialog-out 160ms ease-in both;
+}
+
+.backdrop-in {
+  animation: backdrop-in 160ms ease-out both;
+}
+
+.backdrop-out {
+  animation: backdrop-out 128ms ease-in both;
+}
+
+.icon-swap {
+  animation: icon-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stagger-list > * {
+    animation: enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: calc(var(--row, 0) * 30ms);
+  }
+}
+
+@media (min-width: 640px) {
+  .dialog-in,
+  .dialog-out {
+    transform-origin: center;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -323,5 +479,28 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+
+  button:not(:disabled):active {
+    transform: none;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #fff;
+  }
+
+  .page-enter,
+  .clip-reveal,
+  .stagger-list > * {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
   }
 }

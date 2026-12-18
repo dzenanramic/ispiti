@@ -218,10 +218,10 @@ export default async function ResultsPage({
         ]}
       />
 
-      <div className="sheet overflow-hidden">
-        <div className="border-b border-rule px-5 py-4">
+      <div className="mt-8">
+        <div className="mb-4">
           <h2 className="section-title">Matrica odgovora</h2>
-          <p className="text-xs text-muted">
+          <p className="mt-1 text-xs text-muted">
             Zeleno = tačno, crveno = netačno. Pređi mišem preko slova za pun
             odgovor.
           </p>
@@ -234,21 +234,21 @@ export default async function ResultsPage({
         <div className="overflow-x-auto">
           <table className="w-full min-w-[40rem] border-collapse text-sm">
             <thead>
-              <tr className="border-b border-rule bg-paper/60 font-sans text-[0.7rem] text-muted">
-                <th className="sticky left-0 z-10 bg-paper/95 px-4 py-2.5 text-left font-bold">
+              <tr className="border-b border-rule text-left text-[0.7rem] text-muted">
+                <th className="sticky left-0 z-10 bg-paper py-2.5 pl-4 pr-4 text-left font-semibold">
                   Učenik
                 </th>
                 {questionRows.map((question, index) => (
                   <th
                     key={question.id}
-                    className="px-2 py-2.5 text-center font-bold"
+                    className="px-2 py-2.5 text-center font-semibold"
                     title={question.prompt}
                   >
                     P{index + 1}
                   </th>
                 ))}
-                <th className="px-3 py-2.5 text-center font-bold">Bodovi</th>
-                <th className="px-3 py-2.5 text-center font-bold">%</th>
+                <th className="px-3 py-2.5 text-center font-semibold">Bodovi</th>
+                <th className="px-3 py-2.5 text-center font-semibold">%</th>
               </tr>
             </thead>
             <tbody>
@@ -262,7 +262,7 @@ export default async function ResultsPage({
 
                 return (
                   <tr key={student.id} className="border-b border-rule last:border-0">
-                    <td className="sticky left-0 z-10 bg-lift px-4 py-2.5 font-medium">
+                    <td className="sticky left-0 z-10 bg-paper px-4 py-2.5 font-medium">
                       <span className="block max-w-[13rem] truncate">
                         {student.name}
                       </span>
@@ -311,8 +311,8 @@ export default async function ResultsPage({
                           <span
                             className={
                               answer.isCorrect
-                                ? "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-forest-wash px-1.5 text-xs font-bold text-forest-deep"
-                                : "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-pencil-wash px-1.5 text-xs font-bold text-pencil"
+                                ? "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-forest-wash px-1.5 text-xs font-semibold text-forest-deep"
+                                : "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-pencil-wash px-1.5 text-xs font-semibold text-pencil"
                             }
                             title={`${answerTitle(question, answer.value)}${
                               answer.isCorrect ? " · tačno" : " · netačno"
@@ -344,14 +344,14 @@ export default async function ResultsPage({
               })}
             </tbody>
             <tfoot>
-              <tr className="border-t-2 border-rule bg-paper/70 text-xs">
-                <td className="sticky left-0 z-10 bg-paper px-4 py-2.5 font-bold">
+              <tr className="border-t border-rule text-xs">
+                <td className="sticky left-0 z-10 bg-paper px-4 py-2.5 font-semibold">
                   Tačan odgovor
                 </td>
                 {questionRows.map((question) => (
                   <td key={question.id} className="px-1.5 py-2.5 text-center">
                     <span
-                      className="inline-flex items-center gap-0.5 font-bold text-forest-deep"
+                      className="inline-flex items-center gap-0.5 font-semibold text-forest-deep"
                       title={
                         question.type === "matching"
                           ? "Svi parovi povezani tačno"
@@ -367,7 +367,7 @@ export default async function ResultsPage({
                     </span>
                   </td>
                 ))}
-                <td className="px-3 py-2.5 text-center font-bold text-muted">
+                <td className="px-3 py-2.5 text-center font-semibold text-muted">
                   {maxPoints}
                 </td>
                 <td />
@@ -377,8 +377,8 @@ export default async function ResultsPage({
         </div>
       </div>
 
-      <section className="sheet mt-5 overflow-hidden">
-        <div className="border-b border-rule px-5 py-4">
+      <section className="mt-8">
+        <div className="mb-4">
           <h2 className="section-title">Uspješnost po pitanju</h2>
           <p className="text-xs text-muted">
             Korisno za osvrt na početku sljedećeg časa.
@@ -398,9 +398,9 @@ export default async function ResultsPage({
                 : 0;
 
             return (
-              <li key={question.id} className="px-5 py-3.5">
+              <li key={question.id} className="py-3.5">
                 <div className="flex items-start gap-3">
-                  <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-xs bg-paper text-[10px] font-bold text-muted">
+                  <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-xs bg-paper text-[10px] font-semibold text-muted">
                     {index + 1}
                   </span>
                   <div className="min-w-0 flex-1">
@@ -424,15 +424,15 @@ export default async function ResultsPage({
                     </div>
                   </div>
                   {question.type === "tf" ? (
-                    <span className="badge border-rule bg-paper text-muted">
+                    <span className="text-[0.7rem] text-muted">
                       T/N
                     </span>
                   ) : question.type === "cloze" ? (
-                    <span className="badge border-rule bg-paper text-muted">
+                    <span className="text-[0.7rem] text-muted">
                       dopuna
                     </span>
                   ) : (
-                    <span className="badge border-rule bg-paper text-muted">
+                    <span className="text-[0.7rem] text-muted">
                       odgovor
                     </span>
                   )}

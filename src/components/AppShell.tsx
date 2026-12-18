@@ -12,24 +12,33 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[208px_minmax(0,1fr)]">
-      <aside className="sticky top-0 hidden h-screen flex-col justify-between border-r border-rule bg-paper-deep/60 px-5 py-6 lg:flex">
+    <div className="min-h-screen lg:grid lg:grid-cols-[220px_minmax(0,1fr)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-sm focus:bg-lift focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-forest"
+      >
+        Preskoči na sadržaj
+      </a>
+
+      <aside className="sticky top-0 hidden h-screen flex-col justify-between bg-paper-deep px-5 py-7 lg:flex">
         <div>
           <Brand />
-          <div className="mt-10">
+          <div className="mt-11">
             <SidebarNav role={user.role} />
           </div>
         </div>
 
-        <div className="border-t border-rule pt-4">
-          <p className="truncate text-[0.95rem] leading-tight">{user.name}</p>
+        <div className="pb-1">
+          <p className="truncate text-[0.9375rem] font-medium leading-tight">
+            {user.name}
+          </p>
           <p className="mt-0.5 font-sans text-xs text-muted">
             {user.role === "admin" ? "Administrator" : "Nastavnik"}
           </p>
-          <form action={logoutAction} className="mt-2">
+          <form action={logoutAction} className="mt-3">
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 font-sans text-xs text-muted transition-colors hover:text-forest"
+              className="inline-flex items-center gap-1.5 font-sans text-xs font-medium text-muted transition-colors ease-out hover:text-forest"
             >
               <LogOut className="h-3.5 w-3.5" strokeWidth={1.6} />
               Odjava
@@ -39,14 +48,14 @@ export function AppShell({
       </aside>
 
       <div className="flex min-w-0 flex-col">
-        <header className="sticky top-0 z-20 border-b border-rule bg-paper/95 backdrop-blur lg:hidden">
+        <header className="sticky top-0 z-20 border-b border-rule bg-paper lg:hidden">
           <div className="flex items-center justify-between px-4 py-3">
             <Brand />
             <form action={logoutAction}>
               <button
                 type="submit"
                 aria-label="Odjava"
-                className="p-2 text-muted transition-colors hover:text-forest"
+                className="p-2 text-muted transition-colors ease-out hover:text-forest"
               >
                 <LogOut className="h-4 w-4" strokeWidth={1.6} />
               </button>
@@ -57,7 +66,10 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-8 lg:px-12 lg:py-12">
+        <main
+          id="main-content"
+          className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-8 lg:px-12 lg:py-12"
+        >
           {children}
         </main>
       </div>

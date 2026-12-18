@@ -606,16 +606,16 @@ export function QuizEditor({
   const totalPoints = questions.length;
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="page-enter mx-auto max-w-3xl">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <Link
             href="/teacher/quizzes"
-            className="text-xs font-semibold text-muted hover:text-ink"
+            className="text-xs font-semibold text-muted transition-colors ease-out hover:text-ink"
           >
             ← Kvizovi
           </Link>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-[1.75rem]">
+          <h1 className="mt-1 text-[2rem]">
             {initial ? "Uredi kviz" : "Novi kviz"}
           </h1>
           <p className="mt-1 text-sm text-muted">
@@ -684,20 +684,13 @@ export function QuizEditor({
 
       {!initial ? (
         aiEnabled ? (
-        <div className="mb-5 border border-rule bg-lift p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="section-title">Ubaci test — AI pripremi pitanja</h2>
-              <p className="mt-0.5 max-w-[62ch] font-sans text-xs leading-relaxed text-muted">
-                Ubaci Word dokument, .txt ili zalijepi tekst. AI predlaže 5
-                pitanja (do 10 ako ih dokument ima više) i tačne odgovore.
-                Ti ih pregledaš prije čuvanja.
-              </p>
-            </div>
-            <span className="badge border-forest/30 bg-forest-wash text-forest-deep">
-              <Sparkles className="h-3 w-3" />
-              AI predlog
-            </span>
+        <div className="mb-5 surface clip-reveal p-4">
+          <div>
+            <h2 className="section-title">Ubaci test — AI pripremi pitanja</h2>
+            <p className="mt-0.5 max-w-[62ch] text-xs leading-relaxed text-muted">
+              Ubaci Word dokument, .txt ili zalijepi tekst. AI predlaže do 10
+              pitanja i tačne odgovore. Ti ih pregledaš prije čuvanja.
+            </p>
           </div>
 
           <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
@@ -778,14 +771,14 @@ export function QuizEditor({
           {aiError ? (
             <p
               role="alert"
-              className="mt-3 border-l-2 border-pencil bg-pencil-wash px-3 py-2 font-sans text-xs text-pencil"
+              className="mt-3 rounded-sm bg-pencil-wash px-3 py-2 text-xs text-pencil"
             >
               {aiError}
             </p>
           ) : null}
         </div>
         ) : (
-          <div className="mb-5 border-l-2 border-rule bg-ink-wash px-4 py-3 font-sans text-sm leading-relaxed text-ink-soft">
+          <div className="mb-5 rounded-sm bg-ink-wash px-4 py-3 text-sm leading-relaxed text-ink-soft">
             AI uvoz nije podešen na serveru. Ručni unos i šablonski uvoz rade
             normalno. Administrator može dodati <code>DEEPSEEK_API_KEY</code> u
             Vercel.
@@ -794,13 +787,13 @@ export function QuizEditor({
       ) : null}
 
       {aiNotice ? (
-        <div className="mb-4 border-l-2 border-forest bg-forest-wash px-4 py-2.5 font-sans text-sm leading-relaxed text-forest-deep">
+        <div className="pulse-once mb-4 rounded-sm bg-forest-wash px-4 py-2.5 text-sm leading-relaxed text-forest-deep">
           {aiNotice}
         </div>
       ) : null}
 
       {initial?.locked ? (
-        <div className="mb-4 flex items-start gap-2 rounded-sm border border-rule bg-ink-wash px-3.5 py-2.5 text-sm text-ink-soft">
+        <div className="mb-4 flex items-start gap-2 rounded-sm bg-ink-wash px-3.5 py-2.5 text-sm text-ink-soft">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             Ovaj kviz je već korišten u testu. Izmjene nisu dozvoljene da bi
@@ -812,14 +805,14 @@ export function QuizEditor({
       {error ? (
         <div
           role="alert"
-          className="mb-4 flex items-start gap-2 rounded-sm border border-pencil/40 bg-pencil-wash px-3.5 py-2.5 text-sm text-pencil"
+          className="mb-4 flex items-start gap-2 rounded-sm bg-pencil-wash px-3.5 py-2.5 text-sm text-pencil"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       ) : null}
 
-      <div className="card mb-5 p-4">
+      <div className="surface mb-5 p-4">
         <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr]">
           <div>
             <label htmlFor="title" className="label">
@@ -917,12 +910,12 @@ export function QuizEditor({
         </button>
       </div>
 
-      {importOpen ? (
-        <div className="mb-5 border border-rule bg-lift p-4">
+          {importOpen ? (
+        <div className="mb-5 surface clip-reveal p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="section-title">Uvoz pitanja iz teksta</h2>
-              <p className="mt-0.5 font-sans text-xs text-muted">
+              <p className="mt-0.5 text-xs text-muted">
                 Prazan red razdvaja pitanja. Primjer šablona je ispod.
               </p>
             </div>
@@ -936,7 +929,7 @@ export function QuizEditor({
             </button>
           </div>
 
-          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <label htmlFor="quiz-import" className="label !mb-0">
               Pitanja
             </label>
@@ -954,7 +947,7 @@ export function QuizEditor({
             value={importText}
             onChange={(event) => setImportText(event.target.value)}
             rows={8}
-            className="textarea mt-1.5 font-mono text-xs"
+            className="textarea mt-1.5 text-xs"
             placeholder={IMPORT_EXAMPLE}
             dir="auto"
             aria-describedby="quiz-import-help"
@@ -973,19 +966,19 @@ export function QuizEditor({
           </p>
 
           {importErrors.length > 0 ? (
-            <ul className="mt-2 space-y-1 font-sans text-xs text-pencil">
+            <ul className="mt-2 space-y-1 text-xs text-pencil">
               {importErrors.map((issue) => (
                 <li key={issue}>• {issue}</li>
               ))}
             </ul>
           ) : null}
           {importedCount !== null && importErrors.length === 0 ? (
-            <p className="mt-2 font-sans text-xs text-forest">
+            <p className="pulse-once mt-2 text-xs text-forest">
               Uvezeno pitanja: {importedCount}.
             </p>
           ) : null}
 
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => applyImport("append")}
@@ -1006,11 +999,11 @@ export function QuizEditor({
         </div>
       ) : null}
 
-      <div className="space-y-4">
+      <div className="space-y-5">
         {questions.map((question, index) => (
-          <div key={question.key} className="card p-4 sm:p-5">
+          <div key={question.key} className="surface p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="grid h-7 w-7 place-items-center rounded-xs bg-forest-wash text-xs font-bold text-forest-deep">
+              <span className="w-7 font-data text-sm font-semibold text-muted">
                 {index + 1}
               </span>
 
@@ -1126,7 +1119,7 @@ export function QuizEditor({
                       "flex-1 rounded-sm border px-4 py-2.5 text-sm font-semibold transition-colors",
                       question.correct === value
                         ? "border-forest bg-forest-wash text-forest-deep"
-                        : "border-rule bg-lift text-muted hover:border-forest/30",
+                        : "border-rule bg-lift text-muted hover:border-forest",
                     )}
                   >
                     {value ? "Tačno" : "Netačno"}
@@ -1243,7 +1236,7 @@ export function QuizEditor({
                             "grid h-8 w-8 shrink-0 place-items-center border font-data text-xs transition-colors",
                             selected
                               ? "border-forest bg-forest text-paper"
-                              : "border-rule bg-lift text-muted hover:border-forest/50",
+                              : "border-rule bg-lift text-muted hover:border-forest",
                             question.type === "cloze_multi" &&
                               "cursor-default hover:border-rule",
                           )}
@@ -1363,11 +1356,11 @@ export function QuizEditor({
         ))}
       </div>
 
-      <div className="mt-6 flex items-center justify-between gap-3">
+      <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <button
           type="button"
           onClick={() => setQuestions((current) => [...current, blankQuestion("single")])}
-          className="btn btn-secondary"
+          className="btn btn-secondary w-full sm:w-auto"
         >
           <Plus className="h-4 w-4" />
           Dodaj pitanje
@@ -1382,18 +1375,22 @@ export function QuizEditor({
               name="fallback"
               value={`/teacher/quizzes/${initial.id}`}
             />
-            <button type="submit" disabled={!classId} className="btn btn-primary">
+            <button
+              type="submit"
+              disabled={!classId}
+              className="btn btn-primary w-full sm:w-auto"
+            >
               <Play className="h-4 w-4" />
               Otvori test
             </button>
           </form>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <button
               type="button"
               onClick={() => save("save")}
               disabled={saving || aiPending}
-              className="btn btn-secondary"
+              className="btn btn-secondary flex-1 sm:flex-none"
             >
               {saving && pendingIntent === "save" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -1406,7 +1403,7 @@ export function QuizEditor({
               type="button"
               onClick={() => save("start")}
               disabled={saving || aiPending}
-              className="btn btn-primary"
+              className="btn btn-primary flex-1 sm:flex-none"
             >
               {saving && pendingIntent === "start" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
