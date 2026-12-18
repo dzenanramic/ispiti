@@ -2,26 +2,15 @@
 
 import { useState } from "react";
 import { clsx } from "clsx";
+import { isRtlText, textDirection } from "@/lib/format";
 import { countBlanks, splitBlankSegments } from "@/lib/parse-questions";
 
 const ARABIC_RE = /[\u0600-\u06FF]/;
-const RTL_CHARS = /[\u0591-\u07FF\uFB1D-\uFDFF\uFE70-\uFEFF]/g;
 // Oznaka praznine „(1)" odmah uz prazninu. Držimo je uz dugme, a ne kao
 // zaseban tekst — u RTL rečenici bi se inače odvojila od svoje praznine.
 const LABEL_RE = /^(\s*)\((\d{1,2})\)\s*/;
 
-export function isRtlText(text: string): boolean {
-  const rtl = (text.match(RTL_CHARS) ?? []).length;
-  const latin = (text.match(/[A-Za-z]/g) ?? []).length;
-  return rtl > latin;
-}
-
-/** Smjer pasusa: prevagne li arapski tekst, rečenica ide zdesna nalijevo. */
-function directionOf(firstSegment: string): "rtl" | "ltr" {
-  const rtl = (firstSegment.match(RTL_CHARS) ?? []).length;
-  const latin = (firstSegment.match(/[A-Za-z]/g) ?? []).length;
-  return rtl > 0 && rtl >= latin ? "rtl" : "ltr";
-}
+export { isRtlText };
 
 type Props = {
   prompt: string;
@@ -47,7 +36,7 @@ export function MultiBlankHadith({
   const [active, setActive] = useState(0);
   const blanks = countBlanks(prompt);
   const segments = splitBlankSegments(prompt);
-  const direction = directionOf(segments[0] ?? "");
+  const direction = textDirection(segments[0] ?? "");
   const filled = value.slice(0, blanks).filter((i) => i >= 0).length;
 
   const current = Array.from({ length: blanks }, (_, i) => value[i] ?? -1);

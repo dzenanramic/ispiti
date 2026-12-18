@@ -2,15 +2,8 @@
 
 import { useState } from "react";
 import { clsx } from "clsx";
+import { isRtlText } from "@/lib/format";
 import type { QuestionPair } from "@/lib/types";
-
-const RTL_CHARS = /[\u0591-\u07FF\uFB1D-\uFDFF\uFE70-\uFEFF]/g;
-
-function isRtlText(text: string): boolean {
-  const rtl = (text.match(RTL_CHARS) ?? []).length;
-  const latin = (text.match(/[A-Za-z]/g) ?? []).length;
-  return rtl > 0 && rtl >= latin;
-}
 
 /** Miješanje koje se ne mijenja između rendera za isti parova. */
 function shuffled(length: number, seed: number): number[] {

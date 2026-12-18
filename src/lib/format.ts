@@ -140,3 +140,23 @@ export function initials(name: string): string {
   if (parts.length === 1) return parts[0][0]?.toUpperCase() ?? "?";
   return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
 }
+
+const RTL_CHARS = /[\u0591-\u07FF\uFB1D-\uFDFF\uFE70-\uFEFF]/g;
+
+function rtlLatinCounts(text: string): { rtl: number; latin: number } {
+  return {
+    rtl: (text.match(RTL_CHARS) ?? []).length,
+    latin: (text.match(/[A-Za-z]/g) ?? []).length,
+  };
+}
+
+/** Istina kad u tekstu prevladava RTL pismo (npr. arapski). */
+export function isRtlText(text: string): boolean {
+  const { rtl, latin } = rtlLatinCounts(text);
+  return rtl > 0 && rtl >= latin;
+}
+
+/** Smjer pasusa prema prevladavajućem pismu. */
+export function textDirection(text: string): "rtl" | "ltr" {
+  return isRtlText(text) ? "rtl" : "ltr";
+}

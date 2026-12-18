@@ -164,7 +164,7 @@ export function QuizEditor({
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [importedCount, setImportedCount] = useState<number | null>(null);
   const [saving, startSaving] = useTransition();
-  const [aiFile, setAiFile] = useState<File | null>(null);
+  const [aiFiles, setAiFiles] = useState<File[]>([]);
   const [aiText, setAiText] = useState("");
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
@@ -540,11 +540,11 @@ export function QuizEditor({
     setAiNotice(null);
 
     const formData = new FormData();
-    if (aiFile) formData.set("file", aiFile);
+    aiFiles.forEach((file) => formData.append("file", file));
     if (aiText.trim()) formData.set("text", aiText.trim());
 
-    if (!aiFile && !aiText.trim()) {
-      setAiError("Ubaci Word dokument ili zalijepi tekst pitanja.");
+    if (aiFiles.length === 0 && !aiText.trim()) {
+      setAiError("Ubaci dokument ili PDF, ili zalijepi tekst pitanja.");
       return;
     }
 
@@ -688,14 +688,14 @@ export function QuizEditor({
           <div>
             <h2 className="section-title">Ubaci test — AI pripremi pitanja</h2>
             <p className="mt-0.5 max-w-[62ch] text-xs leading-relaxed text-muted">
-              Ubaci Word dokument, .txt ili zalijepi tekst. AI predlaže do 10
+              Ubaci Word dokument, PDF ili zalijepi tekst. AI predlaže do 30
               pitanja i tačne odgovore. Ti ih pregledaš prije čuvanja.
             </p>
           </div>
 
           <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
             <div>
-              <span className="label">Word dokument</span>
+              <span className="label">Dokument ili PDF</span>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -703,25 +703,31 @@ export function QuizEditor({
                   className="btn btn-secondary"
                 >
                   <Upload className="h-4 w-4" />
-                  {aiFile ? "Drugi fajl" : "Izaberi fajl"}
+                  {aiFiles.length > 0 ? "Dodaj još fajlova" : "Izaberi fajlove"}
                 </button>
                 <input
                   ref={aiFileRef}
                   type="file"
-                  accept=".docx,.txt,.md"
+                  multiple
+                  accept=".docx,.txt,.md,.pdf"
                   className="sr-only"
                   onChange={(event) =>
-                    setAiFile(event.target.files?.[0] ?? null)
+                    setAiFiles((current) => [
+                      ...current,
+                      ...(event.target.files ? Array.from(event.target.files) : []),
+                    ].slice(0, 10))
                   }
                 />
                 <span className="min-w-0 max-w-[16rem] truncate font-sans text-xs text-muted">
-                  {aiFile ? aiFile.name : ".docx, .txt ili .md"}
+                  {aiFiles.length > 0
+                    ? `${aiFiles.length} ${aiFiles.length === 1 ? "fajl" : "fajla"} izabrano`
+                    : ".docx, .txt, .md ili .pdf"}
                 </span>
-                {aiFile ? (
+                {aiFiles.length > 0 ? (
                   <button
                     type="button"
                     onClick={() => {
-                      setAiFile(null);
+                      setAiFiles([]);
                       if (aiFileRef.current) aiFileRef.current.value = "";
                     }}
                     className="link"
@@ -730,6 +736,28 @@ export function QuizEditor({
                   </button>
                 ) : null}
               </div>
+              {aiFiles.length > 0 ? (
+                <ul className="mt-2 flex flex-wrap gap-1.5">
+                  {aiFiles.map((file, i) => (
+                    <li
+                      key={`${file.name}-${i}`}
+                      className="flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 font-sans text-[11px] text-muted"
+                    >
+                      <span className="max-w-[10rem] truncate">{file.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Ukloni ${file.name}`}
+                        onClick={() =>
+                          setAiFiles((current) => current.filter((_, j) => j !== i))
+                        }
+                        className="link"
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
 
             <div>

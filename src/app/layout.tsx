@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Source_Serif_4, Arimo } from "next/font/google";
+import { Source_Serif_4, Arimo, Noto_Naskh_Arabic } from "next/font/google";
 import "./globals.css";
 
 const serif = Source_Serif_4({
@@ -12,6 +12,13 @@ const serif = Source_Serif_4({
 const sans = Arimo({
   variable: "--font-arimo",
   subsets: ["latin", "latin-ext"],
+  display: "swap",
+});
+
+const arabic = Noto_Naskh_Arabic({
+  variable: "--font-noto-arabic",
+  subsets: ["arabic"],
+  weight: ["400", "600", "700"],
   display: "swap",
 });
 
@@ -32,7 +39,7 @@ export default function RootLayout({
     <html
       lang="bs"
       data-scroll-behavior="smooth"
-      className={`${serif.variable} ${sans.variable} h-full`}
+      className={`${serif.variable} ${sans.variable} ${arabic.variable} h-full`}
     >
       <body className="min-h-full">{children}</body>
     </html>

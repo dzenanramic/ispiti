@@ -15,9 +15,22 @@ const OPTION_RE = /^([A-Za-z])[.)]\s+(.+)$/;
 const PAIR_RE = /^\d{1,2}[.)]\s*([^=–—]+?)\s*(?:=>|–|—|=)\s*(.+)$/;
 const BLANK_RE = /_{2,}/;
 
+/**
+ * Razne oznake praznine iz Word/arapskih dokumenata (`...`, `…`, kashida
+ * `ـ` opetovana 3+, `[___]`) pretvara u standardnu `_____` da brojanje i
+ * dijeljenje rade isto kao za podcrtana polja.
+ */
+export function normalizeBlankMarkers(text: string): string {
+  return text
+    .replace(/\[\s*(?:_{2,}|[ـ]{3,}|[…]{1,}|[.]{3,})\s*\]/g, "_____")
+    .replace(/[ـ]{3,}/g, "_____")
+    .replace(/…+/g, "_____")
+    .replace(/\.{3,}/g, "_____");
+}
+
 /** Broj praznina (`_____`) u tekstu pitanja. */
 export function countBlanks(prompt: string): number {
-  return (prompt.match(/\_{2,}/g) ?? []).length;
+  return (normalizeBlankMarkers(prompt).match(/\_{2,}/g) ?? []).length;
 }
 
 /**
@@ -51,7 +64,7 @@ export function ensureBlanksForLabels(prompt: string): string {
  * gradnja UI-a uvijek ide preko `splitBlankSegments`.
  */
 export function splitBlankSegments(prompt: string): string[] {
-  return prompt.split(BLANK_RE);
+  return normalizeBlankMarkers(prompt).split(BLANK_RE);
 }
 
 /** Ispravlja redne brojeve u oznakama `(n)` prema stvarnom redu praznina. */

@@ -1,17 +1,22 @@
 import mammoth from "mammoth";
+import { getDocumentProxy, extractText } from "unpdf";
 import { z } from "zod";
 
 type ReasoningEffort = "none" | "low";
-import { countBlanks, ensureBlanksForLabels } from "@/lib/parse-questions";
+import {
+  countBlanks,
+  ensureBlanksForLabels,
+  normalizeBlankMarkers,
+} from "@/lib/parse-questions";
 import type { QuestionInput, QuestionPair, QuestionType } from "@/lib/types";
 
-const MAX_SOURCE_CHARS = 30_000;
-const MAX_QUESTIONS = 10;
+const MAX_SOURCE_CHARS = 60_000;
+const MAX_QUESTIONS = 30;
 
 const aiQuestionSchema = z.object({
   type: z.enum(["tf", "single", "cloze", "cloze_multi", "matching"]),
-  prompt: z.string().trim().min(3).max(2000),
-  options: z.array(z.string().trim().min(1).max(300)).max(12).default([]),
+  prompt: z.string().trim().min(3).max(4000),
+  options: z.array(z.string().trim().min(1).max(600)).max(20).default([]),
   // Kada je `needsReview: true`, AI smije vratiti broj, slovo ili tekst.
   correct: z.union([
     z.boolean(),
@@ -23,11 +28,11 @@ const aiQuestionSchema = z.object({
   pairs: z
     .array(
       z.object({
-        left: z.string().trim().max(300).default(""),
-        right: z.string().trim().max(300).default(""),
+        left: z.string().trim().max(600).default(""),
+        right: z.string().trim().max(600).default(""),
       }),
     )
-    .max(12)
+    .max(20)
     .optional(),
   // Neki modeli vrate parove kao { "lijevo": "desno" } umjesto niza parova.
   match: z.record(z.string(), z.string()).optional(),
@@ -305,7 +310,11 @@ PRAVILA:
 - Ne pretvaraj zadatak dopunjavanja u "tf" ili "single"; zadrži tip koji
   zadatak traži. Raznolikost tipova postiže se time što dokument ima razne
   zadatke, a ne prepravljanjem istih.
-- Napravi onoliko pitanja koliko dokument ima zadataka (najviše 8).
+- Napravi onoliko pitanja koliko dokument ima zadataka (najviše 30).
+- Dokument može sadržavati VIŠE LEKCIJA/POGLAVLJA (odvojenih oznakama
+  „--- naziv ---" ili naslovima). Pitanja ravnomjerno rasporedi po SVIM
+  lekcijama — ne pravi sva pitanja samo iz prvog dijela. Iz svake lekcije
+  uzmi po nekoliko zadataka i različitih tipova pitanja.
 - Ako dokument sadrži tačne odgovore, koristi ih i stavi needsReview: false.
 - Ako tačan odgovor nije eksplicitno u dokumentu, predloži ga i stavi needsReview: true.
 - BANKOM RIJEČI NIJE ODGOVOR. Ako dokument daje samo banku izmiješanih riječi
@@ -315,6 +324,11 @@ PRAVILA:
   preskoči — ne mogu se automatski ocjenjivati.
 - Ne opisuj postupak i ne objašnjavaj izbor; odmah piši JSON.
 - Jezik pitanja je bosanski. Arapski tekst sačuvaj kako jeste, bez prevođenja.
+- ARAPSKI I PRAZNINE („cloze" i „cloze_multi") — arapske rečenice, harakat
+  (tashkeel) i mjesta praznina prenesi doslovno i u izvornom redoslijedu.
+  Praznine iz izvora (_____ , ..., …, [___]) uvijek piši kao _____ — nikad ih
+  ne izostavljaj, ne popunjavaj unaprijed pravom riječju i ne prevodi arapski
+  tekst oko njih. Svaka praznina iz dokumenta mora ostati jedna praznina.
 - Tipovi: "tf" (tačno/netačno), "single" (jedan tačan odgovor), "cloze" (dopuna ponuđenom riječju), "cloze_multi" (hadis ili tekst sa više praznina), "matching" (povezivanje parova).
 - Za "single" i "cloze" daj 3 do 4 opcije. Za "cloze" tekst mora sadržavati prazninu napisanu kao _____.
 - "correct" je za "tf" boolean, a za "single" i "cloze" indeks tačne opcije počevši od 0.
@@ -332,7 +346,7 @@ lijeve i prijevod na bosanski sa desne strane):
   Prenosi parove u izvornom redu i potpuno, bez skraćivanja.
 - Ne miješaj desnu kolonu u podacima: aplikacija je sama izmiješa na testu.
 - "options" ostaje prazan niz, a "correct" je true.
-- Najviše 8 parova. Ako ih je više, uzmi prvih 8.
+- Najviše 20 parova. Ako ih je više, uzmi prvih 20.
 
 MNOGO PRAZNINA ("cloze_multi") — kada dokument sadrži hadis, Kur'anski ajet ili
 drugi tekst sa više praznina i zajedničkom bankom riječi:
@@ -342,7 +356,7 @@ drugi tekst sa više praznina i zajedničkom bankom riječi:
 - Arapski tekst prenosi tačno kako jeste: bez prevođenja, bez harakata koje
   mijenjaju riječi, bez dodavanja ili oduzimanja riječi.
 - "options" je zajednička banka riječi iz dokumenta: tačne riječi i netačne
-  opcije zajedno, izmiješane. Najviše 12 riječi.
+  opcije zajedno, izmiješane. Najviše 20 riječi.
 - "correct" je niz brojeva: indeks riječi iz "options" za prazninu 1, pa za
   prazninu 2, redom. Svaka praznina ima svoju riječ; ista riječ se ne smije
   ponoviti dva puta.
@@ -588,11 +602,13 @@ function logAttempt(
   });
 }
 
+
 export async function extractTextFromUpload(
   file: File,
 ): Promise<{ text: string; name: string }> {
   const name = file.name || "dokument";
   const lower = name.toLocaleLowerCase("bs");
+  const mime = (file.type || "").toLowerCase();
 
   if (lower.endsWith(".docx")) {
     const buffer = Buffer.from(await file.arrayBuffer());
@@ -604,8 +620,21 @@ export async function extractTextFromUpload(
     return { text: await file.text(), name };
   }
 
+  if (lower.endsWith(".pdf") || mime === "application/pdf") {
+    const data = await file.arrayBuffer();
+    const pdf = await getDocumentProxy(new Uint8Array(data));
+    const { text } = await extractText(pdf, { mergePages: true });
+    const joined = Array.isArray(text) ? text.join("\n") : text;
+    if (joined.trim().length < 20) {
+      throw new Error(
+        "PDF nema ugrađen tekst (vjerovatno je skeniran). Ubaci PDF s tekstom, Word dokument ili zalijepi tekst.",
+      );
+    }
+    return { text: joined, name };
+  }
+
   throw new Error(
-    "Podržan je Word dokument (.docx), .txt ili .md. Stariji .doc sačuvaj kao .docx.",
+    "Podržan je Word dokument (.docx), .txt, .md i PDF s tekstom. Stariji .doc sačuvaj kao .docx.",
   );
 }
 
@@ -613,7 +642,9 @@ export async function generateQuizFromText(
   text: string,
   sourceName: string,
 ): Promise<ParseResult> {
-  const normalized = text.replace(/\r\n/g, "\n").replace(/\u0000/g, "").trim();
+  const normalized = normalizeBlankMarkers(
+    text.replace(/\r\n/g, "\n").replace(/\u0000/g, ""),
+  ).trim();
   if (normalized.length < 20) {
     return { ok: false, error: "Tekst je prekratak za pravljenje kviza." };
   }

@@ -313,7 +313,9 @@
 @layer utilities {
   .font-arabic {
     font-family:
-      "Noto Naskh Arabic", "Amiri", "Geeza Pro", "Traditional Arabic", serif;
+      var(--font-noto-arabic), "Noto Naskh Arabic", "Amiri", "Geeza Pro",
+      "Traditional Arabic", serif;
+    line-height: 1.9;
   }
 
   .safe-bottom {
