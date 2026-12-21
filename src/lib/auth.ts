@@ -10,13 +10,13 @@ const MAX_AGE = 60 * 60 * 24 * 7;
 
 const secretValue = process.env.AUTH_SECRET;
 
-if (!secretValue && process.env.NODE_ENV === "production") {
-  throw new Error("AUTH_SECRET nije postavljen. Postavi ga prije deploya.");
+if (!secretValue) {
+  throw new Error(
+    "AUTH_SECRET nije postavljen — postavi ga u .env.local",
+  );
 }
 
-const secret = new TextEncoder().encode(
-  secretValue || "dev-secret-please-change-in-production",
-);
+const secret = new TextEncoder().encode(secretValue);
 
 export type SessionUser = {
   id: string;
@@ -100,10 +100,18 @@ export async function getSession(): Promise<SessionUser | null> {
 }
 
 export async function setSessionCookie(token: string): Promise<void> {
+  // Secure kad god okruženje ili konfigurisani javni URL govore da je
+  // saobraćaj preko HTTPS-a; na lokalnom HTTP razvoju ostaje false da
+  // preglednik uopšte prihvati kolačić.
+  const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() ?? "";
+  const secure =
+    process.env.NODE_ENV === "production" ||
+    configuredAppUrl.toLowerCase().startsWith("https://");
+
   (await cookies()).set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure,
     path: "/",
     maxAge: MAX_AGE,
   });

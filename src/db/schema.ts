@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -129,6 +131,10 @@ export const sessions = pgTable(
   (table) => [
     index("sessions_class_idx").on(table.classId),
     index("sessions_teacher_idx").on(table.teacherId),
+    // Najviše jedna otvorena (lobby/active) sesija po odjeljenju.
+    uniqueIndex("sessions_class_open_idx")
+      .on(table.classId)
+      .where(sql`${table.status} IN ('lobby', 'active')`),
   ],
 );
 
@@ -178,6 +184,8 @@ export const attempts = pgTable(
     token: text("token").notNull().unique(),
     status: text("status").notNull().default("joined"), // joined | submitted
     score: integer("score").notNull().default(0),
+    /** Ručna ocjena nastavnika (1–5); null = automatska iz procenta. */
+    gradeOverride: integer("grade_override"),
     joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
     /**
@@ -192,6 +200,10 @@ export const attempts = pgTable(
   (table) => [
     uniqueIndex("attempts_session_student_idx").on(table.sessionId, table.studentId),
     uniqueIndex("attempts_session_device_idx").on(table.sessionId, table.deviceToken),
+    check(
+      "attempts_grade_override_range",
+      sql`${table.gradeOverride} IS NULL OR ${table.gradeOverride} BETWEEN 1 AND 5`,
+    ),
   ],
 );
 

@@ -11,7 +11,7 @@ import { requireAdmin } from "@/lib/guard";
 const schema = z.object({
   name: z.string().trim().min(3, "Ime je prekratko.").max(120),
   email: z.string().trim().toLowerCase().email("Email nije ispravan."),
-  password: z.string().min(6, "Lozinka mora imati najmanje 6 znakova.").max(100),
+  password: z.string().min(8, "Lozinka mora imati najmanje 8 znakova.").max(100),
 });
 
 export type CreateTeacherState = {

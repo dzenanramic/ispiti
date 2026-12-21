@@ -99,7 +99,7 @@ export function EmptyState({
 }) {
   return (
     <div className="py-3">
-      <h3 className="text-lg">{title}</h3>
+      <p className="text-lg">{title}</p>
       {description ? (
         <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-ink-soft">
           {description}
@@ -125,6 +125,7 @@ export function Banner({
 
   return (
     <div
+      role={tone === "danger" ? "alert" : "status"}
       className={clsx(
         "rounded-sm px-4 py-2.5 font-sans text-sm leading-relaxed",
         styles,

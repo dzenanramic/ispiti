@@ -91,6 +91,9 @@ export function SessionConsole({
   const [pendingReset, setPendingReset] = useState<string | null>(null);
   const [pendingManual, setPendingManual] = useState<string | null>(null);
   const [pendingRelease, setPendingRelease] = useState<string | null>(null);
+  const [manualStudent, setManualStudent] = useState<LiveStudent | null>(null);
+  const [manualValue, setManualValue] = useState("0");
+  const [manualError, setManualError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -110,8 +113,17 @@ export function SessionConsole({
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- polling spoljnog izvora
     void load();
-    const timer = window.setInterval(() => void load(), 2000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load();
+    }, 2000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [load]);
 
   useEffect(() => {
@@ -167,14 +179,27 @@ export function SessionConsole({
   }
 
   function enterManualScore(student: LiveStudent) {
-    const raw = window.prompt(
-      `Bodovi za ${student.name} (0–${session.maxPoints}):`,
-      "0",
-    );
-    if (raw === null) return;
-    const score = Number(raw.replace(",", "."));
-    if (!Number.isFinite(score)) return;
+    setManualStudent(student);
+    setManualValue("0");
+    setManualError(null);
+  }
 
+  function confirmManualScore() {
+    if (!manualStudent) return;
+    const score = Number(manualValue.trim().replace(",", "."));
+    if (
+      !Number.isFinite(score) ||
+      score < 0 ||
+      score > session.maxPoints
+    ) {
+      setManualError(
+        `Unesi broj od 0 do ${session.maxPoints}. Zarez je dozvoljen, npr. 7,5.`,
+      );
+      return;
+    }
+
+    const student = manualStudent;
+    setManualStudent(null);
     setPendingManual(student.id);
     startTransition(async () => {
       try {
@@ -187,6 +212,15 @@ export function SessionConsole({
       }
     });
   }
+
+  useEffect(() => {
+    if (!manualStudent) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setManualStudent(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [manualStudent]);
 
   function resetAttempt(attemptId: string, name: string) {
     if (!window.confirm(`Poništiti pokušaj za ${name}? Učenik može ponovo ući.`)) {
@@ -256,7 +290,7 @@ export function SessionConsole({
           </p>
 
           <div className="mt-4 bg-paper-deep px-3 py-2">
-            <p className="truncate font-data text-[0.72rem] text-muted">{joinUrl}</p>
+            <p className="break-all font-data text-xs text-muted">{joinUrl}</p>
             <div className="mt-1.5 flex items-center justify-between gap-2">
               <CopyButton
                 value={joinUrl}
@@ -431,7 +465,7 @@ export function SessionConsole({
 
       <div className="space-y-5">
         {error ? (
-          <div className="flex items-center gap-2 rounded-sm bg-ink-wash px-3.5 py-2.5 text-xs text-ink">
+          <div role="alert" className="flex items-center gap-2 rounded-sm bg-ink-wash px-3.5 py-2.5 text-xs text-ink">
             <AlertCircle className="h-4 w-4 shrink-0" />
             {error}
           </div>
@@ -552,6 +586,7 @@ export function SessionConsole({
                               onClick={() => releaseDevice(student)}
                               disabled={pending || pendingRelease === student.id}
                               className="btn btn-ghost !min-h-7 !p-1 text-muted hover:text-forest"
+                              aria-label={`Oslobodi uređaj — ${student.name}`}
                               title={`Oslobodi uređaj — ${student.name}${
                                 student.deviceIp
                                   ? ` (IP ${student.deviceIp})`
@@ -571,6 +606,7 @@ export function SessionConsole({
                               onClick={() => resetAttempt(attempt.id, student.name)}
                               disabled={pending || pendingReset === attempt.id}
                               className="btn btn-ghost !min-h-7 !p-1 text-muted hover:text-pencil"
+                              aria-label={`Poništi pokušaj — ${student.name}`}
                               title="Poništi pokušaj"
                             >
                               {pendingReset === attempt.id ? (
@@ -585,6 +621,7 @@ export function SessionConsole({
                               onClick={() => enterManualScore(student)}
                               disabled={pending || pendingManual === student.id}
                               className="btn btn-ghost !min-h-7 !p-1 text-muted hover:text-forest"
+                              aria-label={`Ručno upiši rezultat — ${student.name}`}
                               title="Ručno upiši rezultat"
                             >
                               {pendingManual === student.id ? (
@@ -628,6 +665,73 @@ export function SessionConsole({
           </div>
         </section>
       </div>
+
+      {manualStudent ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setManualStudent(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="manual-score-title"
+            className="surface w-full max-w-sm p-5"
+          >
+            <p id="manual-score-title" className="text-base font-semibold">
+              Ručni upis rezultata
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              Bodovi za {manualStudent.name} (0–{session.maxPoints}).
+            </p>
+            <label htmlFor="manual-score" className="label">
+              Bodovi
+            </label>
+            <input
+              id="manual-score"
+              type="text"
+              inputMode="decimal"
+              autoFocus
+              value={manualValue}
+              onChange={(event) => {
+                setManualValue(event.target.value);
+                setManualError(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  confirmManualScore();
+                }
+              }}
+              className="input"
+              aria-invalid={manualError ? true : undefined}
+              aria-describedby={manualError ? "manual-score-error" : undefined}
+            />
+            {manualError ? (
+              <p id="manual-score-error" role="alert" className="mt-2 text-xs text-pencil">
+                {manualError}
+              </p>
+            ) : null}
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setManualStudent(null)}
+                className="btn btn-secondary"
+              >
+                Odustani
+              </button>
+              <button
+                type="button"
+                onClick={confirmManualScore}
+                className="btn btn-primary"
+              >
+                Sačuvaj
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

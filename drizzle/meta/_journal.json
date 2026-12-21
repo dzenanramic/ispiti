@@ -50,6 +50,20 @@
       "when": 1794048028205,
       "tag": "0006_lyrical_agent_brand",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797884418965,
+      "tag": "0007_grade_override",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797886167785,
+      "tag": "0008_grade_override_check_open_session",
+      "breakpoints": true
     }
   ]
 }

@@ -76,7 +76,7 @@ export async function GET(
     return Response.json({ status: "lobby", ...meta });
   }
 
-  if (attempt.endsAt && attempt.endsAt.getTime() + 5000 < Date.now()) {
+  if (attempt.endsAt && attempt.endsAt.getTime() + 10000 < Date.now()) {
     await finalizeAttempt(attempt.attemptId, attempt.quizId, "time");
     return Response.json({
       status: "submitted",

@@ -12,7 +12,8 @@ import {
 import { jsonError } from "@/lib/attempts";
 import { getSession } from "@/lib/auth";
 import { csvCell } from "@/lib/csv";
-import { formatDate } from "@/lib/format";
+import { formatDate, percent } from "@/lib/format";
+import { effectiveGrade, gradeFromPercent } from "@/lib/grade-scale";
 
 export async function GET(
   _request: NextRequest,
@@ -83,6 +84,7 @@ export async function GET(
             studentId: attempts.studentId,
             status: attempts.status,
             score: attempts.score,
+            gradeOverride: attempts.gradeOverride,
           })
           .from(attempts)
           .where(inArray(attempts.sessionId, sessionIds))
@@ -90,11 +92,6 @@ export async function GET(
 
   const gradedSessions = sessionRows.filter((session) =>
     attemptRows.some((attempt) => attempt.sessionId === session.id),
-  );
-
-  const totalMax = gradedSessions.reduce(
-    (total, session) => total + (maxByQuiz.get(session.quizId) ?? 0),
-    0,
   );
 
   const header = [
@@ -106,34 +103,44 @@ export async function GET(
     "Ukupno",
     "Maksimum",
     "Procenat",
+    "Ocjena",
   ];
 
   const lines = [header.map(csvCell).join(";")];
 
   for (const student of studentRows) {
+    // Ukupno ide samo od predanih pokušaja: brojnik i nazivnik (Maksimum)
+    // broje isključivo testove sa statusom „submitted“.
+    let totalScore = 0;
+    let submittedMax = 0;
+    let hasOverride = false;
+
     const sessionCells = gradedSessions.map((session) => {
       const attempt = attemptRows.find(
         (row) => row.sessionId === session.id && row.studentId === student.id,
       );
-      if (!attempt) return "—";
+      if (!attempt || attempt.status !== "submitted") return "—";
       const max = maxByQuiz.get(session.quizId) ?? 0;
-      return `${attempt.score}/${max}`;
+      totalScore += attempt.score;
+      submittedMax += max;
+      if (attempt.gradeOverride !== null) hasOverride = true;
+      const grade = effectiveGrade(attempt.score, max, attempt.gradeOverride);
+      return `${attempt.score}/${max} (${grade}${attempt.gradeOverride !== null ? "*" : ""})`;
     });
 
-    const totalScore = attemptRows
-      .filter((attempt) => attempt.studentId === student.id)
-      .reduce((total, attempt) => total + attempt.score, 0);
-
-    const percent =
-      totalMax > 0 ? `${Math.round((totalScore / totalMax) * 100)}%` : "—";
+    const pct = submittedMax > 0 ? percent(totalScore, submittedMax) : null;
+    const percentStr = pct !== null ? `${pct}%` : "—";
+    const grade =
+      pct !== null ? `${gradeFromPercent(pct)}${hasOverride ? "*" : ""}` : "—";
 
     lines.push(
       [
         student.name,
         ...sessionCells,
         totalScore,
-        totalMax,
-        percent,
+        submittedMax,
+        percentStr,
+        grade,
       ]
         .map(csvCell)
         .join(";"),

@@ -13,7 +13,7 @@ export default async function LoginPage() {
   if (user) redirect("/teacher");
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(22rem,1fr)]">
+    <div className="flex min-h-screen flex-col lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(22rem,1fr)]">
       <section className="page-enter flex flex-col justify-between px-6 py-6 lg:px-14 lg:py-10">
         <Brand href="/login" />
 
@@ -52,7 +52,7 @@ export default async function LoginPage() {
         </p>
       </section>
 
-      <section className="flex flex-col justify-center bg-paper-deep px-6 py-12 sm:px-10">
+      <section className="flex flex-col justify-center order-first bg-paper-deep px-6 py-12 sm:px-10 lg:order-none">
         <div className="mx-auto w-full max-w-sm">
           <h2 className="text-[1.6rem]">Prijava</h2>
           <p className="mt-1 font-sans text-sm text-ink-soft">

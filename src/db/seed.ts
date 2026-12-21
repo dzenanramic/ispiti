@@ -7,6 +7,32 @@ config();
 import { eq } from "drizzle-orm";
 
 async function main() {
+  // Demo seed nikad tiho u produkciji: poznati demo kredencijali + TEST22
+  // sesija su namjeran sigurnosni rizik. U produkciji je seed dozvoljen
+  // samo uz eksplicitan ISPITI_ALLOW_DEMO_SEED=true (i tada lozinke moraju
+  // doći iz SEED_* env varijabli — vidi ispod).
+  const isProduction = process.env.NODE_ENV === "production";
+  if (isProduction && process.env.ISPITI_ALLOW_DEMO_SEED !== "true") {
+    throw new Error(
+      "Odbijam demo seed u produkciji. Ako ga zaista želiš, postavi " +
+        "ISPITI_ALLOW_DEMO_SEED=true i SEED_ADMIN_PASSWORD/SEED_TEACHER_PASSWORD.",
+    );
+  }
+
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "admin123";
+  const teacherPassword = process.env.SEED_TEACHER_PASSWORD ?? "profesor123";
+  if (isProduction) {
+    const missing = [
+      !process.env.SEED_ADMIN_PASSWORD && "SEED_ADMIN_PASSWORD",
+      !process.env.SEED_TEACHER_PASSWORD && "SEED_TEACHER_PASSWORD",
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      throw new Error(
+        `U produkciji lozinke ne smiju biti demo default-i. Nedostaje: ${missing.join(", ")}.`,
+      );
+    }
+  }
+
   const { db, client } = await import("./index");
   const schema = await import("./schema");
   const { hashPassword } = await import("../lib/auth");
@@ -43,7 +69,7 @@ async function main() {
     .insert(schema.teachers)
     .values({
       email: "admin@ispiti.local",
-      passwordHash: await hashPassword("admin123"),
+      passwordHash: await hashPassword(adminPassword),
       name: "Administrator",
       role: "admin",
     })
@@ -53,7 +79,7 @@ async function main() {
     .insert(schema.teachers)
     .values({
       email: "profesor@ispiti.local",
-      passwordHash: await hashPassword("profesor123"),
+      passwordHash: await hashPassword(teacherPassword),
       name: "Prof. Ajdin Crnkić",
       role: "teacher",
     })
@@ -481,8 +507,18 @@ async function main() {
   }
 
   console.log("Seed završen.");
-  console.log("Admin:    admin@ispiti.local / admin123");
-  console.log("Profesor: profesor@ispiti.local / profesor123");
+  console.log("=".repeat(64));
+  console.log("⚠️  UPOZORENJE — DEMO PODACI (demo kredencijali):");
+  console.log(
+    `Admin:    admin@ispiti.local / ${process.env.SEED_ADMIN_PASSWORD ? "(lozinka iz SEED_ADMIN_PASSWORD)" : adminPassword}`,
+  );
+  console.log(
+    `Profesor: profesor@ispiti.local / ${process.env.SEED_TEACHER_PASSWORD ? "(lozinka iz SEED_TEACHER_PASSWORD)" : teacherPassword}`,
+  );
+  console.log("Promijeni lozinke odmah nakon prve prijave — nikad u produkciji");
+  console.log("ne ostavljaj demo naloge. Demo seed u produkciji zahtijeva");
+  console.log("ISPITI_ALLOW_DEMO_SEED=true.");
+  console.log("=".repeat(64));
   console.log("Otvorena sesija za test: kod TEST22 (3. razred)");
   console.log(`Admin ID: ${admin.id}`);
 

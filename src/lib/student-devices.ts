@@ -7,8 +7,18 @@ import { studentDevices } from "@/db/schema";
 export const DEVICE_COOKIE = "ispiti_device";
 export const DEVICE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // godina
 
-// UUID ili `dev-...` fallback iz preglednika. Isti oblik koristi i klijent.
-const DEVICE_TOKEN_RE = /^[A-Za-z0-9-]{8,100}$/;
+// Stvarni formati koje klijent/server generišu:
+// - UUID iz `crypto.randomUUID()` (server: generateToken, klijent: StudentApp);
+// - `dev-<base36>-<epoch ms>` fallback iz preglednika bez randomUUID
+//   (vidi StudentApp: `dev-${Math.random().toString(36).slice(2)}-${Date.now()}`),
+//   koji je i dalje potreban na nesigurnim (http/LAN) kontekstima.
+// Server-postavljeni tokeni tipa `manual-<uuid>`/`seed-...` se nikad ne
+// prezentuju s klijenta, pa ih namjerno ne prihvatamo ovdje.
+const UUID_RE =
+  "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const DEVICE_TOKEN_RE = new RegExp(
+  `^(?:${UUID_RE}|dev-[0-9a-z]{1,16}-[0-9]{10,13})$`,
+);
 
 export function cleanDeviceToken(
   value: string | null | undefined,

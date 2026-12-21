@@ -29,6 +29,61 @@ const claimSchema = z.object({
   deviceToken: z.string().min(8).max(100).optional(),
 });
 
+// In-memory throttle po IP adresi (samo na ulazu; ne mijenja claim tok).
+// Ograničenje: stanje živi samo u memoriji ove instance procesa — resetuje
+// se restartom i ne dijeli između instanci/replika, pa za više instanci
+// treba dijeljeni store (npr. Redis/DB).
+//
+// POST (claim) je mutirajuća ulazna tačka: 20/min po IP-u.
+// GET klijent polla svake 3 sekunde po uređaju, a cijelo odjeljenje u
+// školskoj mreži dijeli jednu NAT adresu — zato je GET granica namjerno
+// izdašna (1200/min ≈ 20/s po IP-u): usporava skripte, a ne blokira
+// učionicu. Granicu po potrebi podesi ovdje.
+const RATE_WINDOW_MS = 60 * 1000;
+const POST_RATE_LIMIT = 20;
+const GET_RATE_LIMIT = 1200;
+const MAX_TRACKED_RATE_KEYS = 1000;
+
+type RateBucket = { windowStart: number; count: number };
+const rateBuckets = new Map<string, RateBucket>();
+
+function isRateLimited(key: string, limit: number): boolean {
+  const now = Date.now();
+  const bucket = rateBuckets.get(key);
+
+  if (!bucket || now - bucket.windowStart >= RATE_WINDOW_MS) {
+    rateBuckets.set(key, { windowStart: now, count: 1 });
+    // Drži mapu ograničenom: izbacuj najstarije prozore.
+    while (rateBuckets.size > MAX_TRACKED_RATE_KEYS) {
+      let oldestKey: string | null = null;
+      let oldestStart = Number.POSITIVE_INFINITY;
+      for (const [candidateKey, candidate] of rateBuckets) {
+        if (candidate.windowStart < oldestStart) {
+          oldestStart = candidate.windowStart;
+          oldestKey = candidateKey;
+        }
+      }
+      if (!oldestKey) break;
+      rateBuckets.delete(oldestKey);
+    }
+    return false;
+  }
+
+  if (bucket.count >= limit) return true;
+  bucket.count += 1;
+  return false;
+}
+
+function rateLimitResponse(
+  request: NextRequest,
+  scope: "GET" | "POST",
+  limit: number,
+): Response | null {
+  const ip = clientIp(request) ?? "unknown";
+  if (!isRateLimited(`${scope}:${ip}`, limit)) return null;
+  return jsonError("Previše pokušaja. Sačekaj malo pa pokušaj ponovo.", 429);
+}
+
 async function loadSession(code: string) {
   const [row] = await db
     .select({
@@ -95,6 +150,9 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> },
 ) {
+  const throttledGet = rateLimitResponse(request, "GET", GET_RATE_LIMIT);
+  if (throttledGet) return throttledGet;
+
   const { code } = await params;
   const deviceToken = resolveDeviceToken(
     request,
@@ -171,6 +229,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> },
 ) {
+  const throttledPost = rateLimitResponse(request, "POST", POST_RATE_LIMIT);
+  if (throttledPost) return throttledPost;
+
   const { code } = await params;
   const body = await request.json().catch(() => null);
   const parsed = claimSchema.safeParse(body);

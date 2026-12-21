@@ -20,7 +20,7 @@ import { clsx } from "clsx";
 import { saveQuizAction } from "@/app/actions/quizzes";
 import { startQuizSessionAction } from "@/app/actions/sessions";
 import { generateQuizFromFileAction } from "@/app/actions/ai-import";
-import { parseQuestions, countBlanks, renumberBlankLabels } from "@/lib/parse-questions";
+import { parseQuestions, countBlanks, renumberBlankLabels, normalizeArabicForMatch } from "@/lib/parse-questions";
 import type { QuestionInput, QuestionType } from "@/lib/types";
 
 type EditorQuestion = QuestionInput & { key: string };
@@ -238,6 +238,7 @@ export function QuizEditor({
   }
 
   function removeQuestion(index: number) {
+    if (!window.confirm(`Obrisati pitanje ${index + 1}?`)) return;
     setQuestions((current) => current.filter((_, i) => i !== index));
   }
 
@@ -388,11 +389,11 @@ export function QuizEditor({
         if (pairs.some((pair) => !pair.left || !pair.right)) {
           return `Pitanje ${index + 1}: popuni obje strane svakog para.`;
         }
-        const lefts = new Set(pairs.map((pair) => pair.left.toLocaleLowerCase("bs")));
+        const lefts = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.left)));
         if (lefts.size !== pairs.length) {
           return `Pitanje ${index + 1}: dvije stavke s lijeve strane su iste.`;
         }
-        const rights = new Set(pairs.map((pair) => pair.right.toLocaleLowerCase("bs")));
+        const rights = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.right)));
         if (rights.size !== pairs.length) {
           return `Pitanje ${index + 1}: dvije stavke s desne strane su iste.`;
         }
@@ -596,14 +597,20 @@ export function QuizEditor({
         );
       }
       if (result.meta.truncated) {
-        parts.push("Dokument je skraćen na prvih 30.000 znakova.");
+        parts.push("Dokument je skraćen na prvih 60.000 znakova.");
       }
       setAiNotice(parts.join(" "));
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
   }
 
-  const totalPoints = questions.length;
+  const totalPoints = questions.reduce((sum, question) => {
+    if (question.type === "matching") return sum + (question.pairs?.length ?? 0);
+    if (question.type === "cloze_multi" && Array.isArray(question.correct)) {
+      return sum + question.correct.length;
+    }
+    return sum + 1;
+  }, 0);
 
   return (
     <div className="page-enter mx-auto max-w-3xl">
@@ -927,7 +934,7 @@ export function QuizEditor({
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="font-sans text-xs text-muted">
-          Bodovi se sabiraju: 1 pitanje = 1 bod
+          Bodovi se sabiraju: svaka praznina i svaki par nose po 1 bod
         </p>
         <button
           type="button"
@@ -1056,7 +1063,7 @@ export function QuizEditor({
                   onClick={() => move(index, -1)}
                   disabled={index === 0}
                   className="btn btn-ghost !min-h-8 !p-1.5"
-                  aria-label="Pomjeri gore"
+                  aria-label={`Pomjeri pitanje ${index + 1} gore`}
                 >
                   <ArrowUp className="h-3.5 w-3.5" />
                 </button>
@@ -1065,7 +1072,7 @@ export function QuizEditor({
                   onClick={() => move(index, 1)}
                   disabled={index === questions.length - 1}
                   className="btn btn-ghost !min-h-8 !p-1.5"
-                  aria-label="Pomjeri dolje"
+                  aria-label={`Pomjeri pitanje ${index + 1} dolje`}
                 >
                   <ArrowDown className="h-3.5 w-3.5" />
                 </button>
@@ -1074,7 +1081,7 @@ export function QuizEditor({
                   onClick={() => removeQuestion(index)}
                   disabled={questions.length === 1}
                   className="btn btn-ghost !min-h-8 !p-1.5 hover:text-pencil"
-                  aria-label="Obriši pitanje"
+                  aria-label={`Obriši pitanje ${index + 1}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -1082,6 +1089,7 @@ export function QuizEditor({
             </div>
 
             <textarea
+              aria-label={`Tekst pitanja ${index + 1}`}
               value={question.prompt}
               onChange={(event) => {
                 if (question.type === "cloze_multi") {
@@ -1179,7 +1187,7 @@ export function QuizEditor({
                         className="input"
                         dir="auto"
                         placeholder="Lijevo — npr. arapski izraz"
-                        aria-label={`Par ${pairIndex + 1}, lijevo`}
+                        aria-label={`Pitanje ${index + 1}, par ${pairIndex + 1}, lijevo`}
                       />
                       <span className="mt-2.5 text-muted" aria-hidden="true">
                         =
@@ -1192,7 +1200,7 @@ export function QuizEditor({
                         className="input"
                         dir="auto"
                         placeholder="Desno — npr. prijevod"
-                        aria-label={`Par ${pairIndex + 1}, desno`}
+                        aria-label={`Pitanje ${index + 1}, par ${pairIndex + 1}, desno`}
                       />
                       <div className="flex flex-col">
                         <button
@@ -1200,7 +1208,7 @@ export function QuizEditor({
                           onClick={() => movePair(index, pairIndex, -1)}
                           disabled={pairIndex === 0}
                           className="btn btn-ghost !min-h-7 !p-1"
-                          aria-label="Pomjeri par gore"
+                          aria-label={`Pomjeri pitanje ${index + 1}, par ${pairIndex + 1}, gore`}
                         >
                           <ArrowUp className="h-3 w-3" />
                         </button>
@@ -1209,7 +1217,7 @@ export function QuizEditor({
                           onClick={() => movePair(index, pairIndex, 1)}
                           disabled={pairIndex === (question.pairs ?? []).length - 1}
                           className="btn btn-ghost !min-h-7 !p-1"
-                          aria-label="Pomjeri par dolje"
+                          aria-label={`Pomjeri pitanje ${index + 1}, par ${pairIndex + 1}, dolje`}
                         >
                           <ArrowDown className="h-3 w-3" />
                         </button>
@@ -1219,7 +1227,7 @@ export function QuizEditor({
                         onClick={() => removePair(index, pairIndex)}
                         disabled={(question.pairs ?? []).length <= 2}
                         className="btn btn-ghost !min-h-7 !p-1 hover:text-pencil"
-                        aria-label="Obriši par"
+                        aria-label={`Obriši pitanje ${index + 1}, par ${pairIndex + 1}`}
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -1270,8 +1278,8 @@ export function QuizEditor({
                           )}
                           aria-label={
                             question.type === "cloze_multi"
-                              ? "Tačne riječi se biraju dolje, po prazninama"
-                              : `Označi ${LETTERS[optionIndex]} kao tačan odgovor`
+                              ? `Tačne riječi se biraju dolje, po prazninama, pitanje ${index + 1}`
+                              : `Označi ${LETTERS[optionIndex]} kao tačan odgovor, pitanje ${index + 1}`
                           }
                           aria-pressed={selected}
                           tabIndex={question.type === "cloze_multi" ? -1 : 0}
@@ -1296,7 +1304,7 @@ export function QuizEditor({
                           onClick={() => removeOption(index, optionIndex)}
                           disabled={question.options.length <= 2}
                           className="btn btn-ghost !min-h-8 !p-1.5 hover:text-pencil"
-                          aria-label="Obriši opciju"
+                          aria-label={`Obriši opciju ${LETTERS[optionIndex]}, pitanje ${index + 1}`}
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -1345,6 +1353,7 @@ export function QuizEditor({
                                   {blankIndex + 1}
                                 </span>
                                 <select
+                                  aria-label={`Tačna riječ za prazninu ${blankIndex + 1}, pitanje ${index + 1}`}
                                   value={selected}
                                   onChange={(event) =>
                                     setBlankAnswer(

@@ -1,0 +1,1 @@
+ALTER TABLE "attempts" ADD COLUMN "grade_override" integer;

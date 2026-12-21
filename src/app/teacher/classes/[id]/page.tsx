@@ -170,7 +170,7 @@ export default async function ClassPage({
             </p>
           </div>
 
-          <div className="max-h-[26rem] overflow-y-auto">
+          <div className="sm:max-h-[26rem] sm:overflow-y-auto">
             {activeStudents.length === 0 ? (
               <div className="py-3 text-sm text-muted">
                 Spisak je prazan. Zalijepi imena ispod.
@@ -377,7 +377,7 @@ export default async function ClassPage({
                           {submitted.length} predalo
                         </span>
                       </span>
-                      <span className="hidden text-right sm:block">
+              <span className="text-right sm:block">
                         <span className="block text-sm font-semibold tabular-nums">
                           {average === null ? "—" : average.toFixed(1)}
                         </span>

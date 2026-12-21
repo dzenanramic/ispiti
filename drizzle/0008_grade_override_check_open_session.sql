@@ -1,0 +1,2 @@
+CREATE UNIQUE INDEX "sessions_class_open_idx" ON "sessions" USING btree ("class_id") WHERE "sessions"."status" IN ('lobby', 'active');--> statement-breakpoint
+ALTER TABLE "attempts" ADD CONSTRAINT "attempts_grade_override_range" CHECK ("attempts"."grade_override" IS NULL OR "attempts"."grade_override" BETWEEN 1 AND 5);

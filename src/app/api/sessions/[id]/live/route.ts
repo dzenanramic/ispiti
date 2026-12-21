@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { jsonError } from "@/lib/attempts";
 import { getSession } from "@/lib/auth";
+import { maxScore } from "@/lib/grading";
 import { listClassDeviceBindings } from "@/lib/student-devices";
 
 export async function GET(
@@ -48,33 +49,40 @@ export async function GET(
     return jsonError("Nemaš pristup ovom testu.", 403);
   }
 
-  const questionRows = await db
-    .select({ id: questions.id, points: questions.points })
-    .from(questions)
-    .where(eq(questions.quizId, session.quizId));
+  // Neovisni upiti idu paralelno; odgovori zavise od ID-jeva pokušaja.
+  const [questionRows, studentRows, attemptRows, bindingRows] = await Promise.all([
+    db
+      .select({
+        points: questions.points,
+        type: questions.type,
+        correct: questions.correct,
+        pairs: questions.pairs,
+      })
+      .from(questions)
+      .where(eq(questions.quizId, session.quizId)),
+    db
+      .select({ id: students.id, name: students.name })
+      .from(students)
+      .where(and(eq(students.classId, session.classId), eq(students.active, true)))
+      .orderBy(students.name),
+    db
+      .select({
+        id: attempts.id,
+        studentId: attempts.studentId,
+        status: attempts.status,
+        score: attempts.score,
+        joinedAt: attempts.joinedAt,
+        submittedAt: attempts.submittedAt,
+        leftAt: attempts.leftAt,
+        leaveCount: attempts.leaveCount,
+        submitReason: attempts.submitReason,
+      })
+      .from(attempts)
+      .where(eq(attempts.sessionId, session.id)),
+    listClassDeviceBindings(session.classId),
+  ]);
 
-  const maxPoints = questionRows.reduce((total, question) => total + question.points, 0);
-
-  const studentRows = await db
-    .select({ id: students.id, name: students.name })
-    .from(students)
-    .where(and(eq(students.classId, session.classId), eq(students.active, true)))
-    .orderBy(students.name);
-
-  const attemptRows = await db
-    .select({
-      id: attempts.id,
-      studentId: attempts.studentId,
-      status: attempts.status,
-      score: attempts.score,
-      joinedAt: attempts.joinedAt,
-      submittedAt: attempts.submittedAt,
-      leftAt: attempts.leftAt,
-      leaveCount: attempts.leaveCount,
-      submitReason: attempts.submitReason,
-    })
-    .from(attempts)
-    .where(eq(attempts.sessionId, session.id));
+  const maxPoints = maxScore(questionRows);
 
   const attemptIds = attemptRows.map((attempt) => attempt.id);
   const answerRows =
@@ -90,12 +98,16 @@ export async function GET(
           .where(inArray(answers.attemptId, attemptIds))
       : [];
 
-  const bindingRows = await listClassDeviceBindings(session.classId);
-  const bindingByStudent = new Map(
-    bindingRows.map((binding) => [binding.studentId, binding]),
-  );
+  const bindingByStudent = new Map(bindingRows.map((binding) => [binding.studentId, binding]));
+  const attemptByStudent = new Map(attemptRows.map((attempt) => [attempt.studentId, attempt]));
+  const answersByAttempt = new Map<string, typeof answerRows>();
+  for (const answer of answerRows) {
+    const list = answersByAttempt.get(answer.attemptId) ?? [];
+    list.push(answer);
+    answersByAttempt.set(answer.attemptId, list);
+  }
 
-  return Response.json({
+  const body = {
     session: {
       id: session.id,
       status: session.status,
@@ -110,7 +122,7 @@ export async function GET(
       totalStudents: studentRows.length,
     },
     students: studentRows.map((student) => {
-      const attempt = attemptRows.find((row) => row.studentId === student.id);
+      const attempt = attemptByStudent.get(student.id);
       const binding = bindingByStudent.get(student.id);
       const device = {
         deviceBound: Boolean(binding),
@@ -119,9 +131,7 @@ export async function GET(
       if (!attempt) {
         return { id: student.id, name: student.name, ...device, attempt: null };
       }
-      const attemptAnswers = answerRows.filter(
-        (answer) => answer.attemptId === attempt.id,
-      );
+      const attemptAnswers = answersByAttempt.get(attempt.id) ?? [];
       const liveScore =
         attempt.status === "submitted"
           ? attempt.score
@@ -144,5 +154,7 @@ export async function GET(
         },
       };
     }),
-  });
+  };
+
+  return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }

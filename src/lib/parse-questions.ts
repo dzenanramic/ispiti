@@ -16,9 +16,10 @@ const PAIR_RE = /^\d{1,2}[.)]\s*([^=–—]+?)\s*(?:=>|–|—|=)\s*(.+)$/;
 const BLANK_RE = /_{2,}/;
 
 /**
- * Razne oznake praznine iz Word/arapskih dokumenata (`...`, `…`, kashida
- * `ـ` opetovana 3+, `[___]`) pretvara u standardnu `_____` da brojanje i
- * dijeljenje rade isto kao za podcrtana polja.
+ * Razne oznake praznine iz Word/arapskih dokumenata (podcrtana polja,
+ * kashida `ـ` opetovana 3+, `[___]`) pretvara u standardnu `_____` da
+ * brojanje i dijeljenje rade isto kao za podcrtana polja. Trotačka
+ * (`...`, `…`) NIJE praznina — to je obična elipsa u tekstu.
  */
 /**
  * Prezentacijske arapske ligature iz Word dokumenata (`ﷺ`, `ﷲ`, ornate
@@ -38,18 +39,32 @@ export function normalizeArabicLigatures(text: string): string {
     .replace(/[﴾]/g, ")");
 }
 
+/**
+ * Normalizacija za upoređivanje arapskog teksta (odgovor ↔ opcija/banka,
+ * dedupe): NFKC, uklanja harakat/dijakritiku (U+064B–U+0652, U+0670),
+ * tatweel (U+0640), pretvara ٱ (U+0671) u ا, kolapsira whitespace i
+ * radi lowercase. Tekst s tashkeelom i bez njega daju isti ključ.
+ */
+export function normalizeArabicForMatch(input: string): string {
+  return input
+    .normalize("NFKC")
+    .replace(/[ً-ْٰـ]/g, "")
+    .replace(/ٱ/g, "ا")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
 export function normalizeBlankMarkers(text: string): string {
   return normalizeArabicLigatures(text)
-    .replace(/\[\s*(?:_{2,}|[ـ]{3,}|[…]{1,}|[.]{3,})\s*\]/g, "_____")
+    .replace(/\[\s*(?:_{2,}|[ـ]{3,})\s*\]/g, "_____")
     // Obrnuti RTL redoslijed iz PDF ekstrakcije (unpdf): `(1)_____`, `1_____)`,
     // `(2_____` — oznaka je ispred praznine, a zagrade razdvojene viđenim
     // znakovima. Vraćamo u standardni oblik `_____ (1)` koji ostatak koda očekuje.
     .replace(/\(\s*(\d{1,2})\s*\)\s*(_{2,})/g, "_____ ($1)")
     .replace(/\(\s*(\d{1,2})\s*(_{2,})\s*\)?/g, "_____ ($1)")
     .replace(/(?<![\d(])(\d{1,2})\s*(_{2,})\s*\)/g, "_____ ($1)")
-    .replace(/[ـ]{3,}/g, "_____")
-    .replace(/…+/g, "_____")
-    .replace(/\.{3,}/g, "_____");
+    .replace(/[ـ]{3,}/g, "_____");
 }
 
 /** Broj praznina (`_____`) u tekstu pitanja. */
@@ -64,7 +79,11 @@ export function countBlanks(prompt: string): number {
 export function blankCountMatchesLabels(prompt: string): number {
   const blanks = countBlanks(prompt);
   if (blanks === 0) return 0;
-  const labels = new Set((prompt.match(/\(\d{1,2}\)/g) ?? []).map((m) => m));
+  const labels = new Set(
+    (prompt.match(/\(\s*\d{1,2}\s*\)/g) ?? []).map((m) =>
+      Number.parseInt(m.replace(/\D/g, ""), 10),
+    ),
+  );
   if (labels.size === 0) return blanks;
   return labels.size === blanks ? blanks : -1;
 }
@@ -76,7 +95,7 @@ export function blankCountMatchesLabels(prompt: string): number {
  */
 export function ensureBlanksForLabels(prompt: string): string {
   return prompt.replace(
-    /(_{2,})?\s*\((\d{1,2})\)/g,
+    /(_{2,})?\s*\(\s*(\d{1,2})\s*\)/g,
     (_match: string, blank: string | undefined, label: string) =>
       blank ? `${blank} (${label})` : ` _____ (${label})`,
   );
@@ -94,10 +113,19 @@ export function splitBlankSegments(prompt: string): string[] {
 /** Ispravlja redne brojeve u oznakama `(n)` prema stvarnom redu praznina. */
 export function renumberBlankLabels(prompt: string): string {
   let index = 0;
-  return prompt.replace(/(_{2,})\s*\((\d{1,2})\)/g, (match, blank: string) => {
-    index += 1;
-    return `${blank} (${index})`;
-  });
+  return prompt.replace(
+    /(_{2,})\s*\(\s*\d{1,2}\s*\)|\(\s*\d{1,2}\s*\)(\s*_{2,})/g,
+    (
+      _match: string,
+      blankBefore: string | undefined,
+      blankAfter: string | undefined,
+    ) => {
+      index += 1;
+      return blankBefore
+        ? `${blankBefore} (${index})`
+        : `(${index})${blankAfter ?? ""}`;
+    },
+  );
 }
 
 
@@ -123,7 +151,7 @@ function optionIndex(raw: string, options: string[]): number | null {
   }
 
   const exact = options.findIndex(
-    (option) => option.toLocaleLowerCase("bs") === value.toLocaleLowerCase("bs"),
+    (option) => normalizeArabicForMatch(option) === normalizeArabicForMatch(value),
   );
   return exact >= 0 ? exact : null;
 }
@@ -189,7 +217,7 @@ export function parseQuestions(input: string): ParseResult {
         blanksRaw = blanksMatch[1].trim();
       } else if (bankMatch) {
         bank = bankMatch[1]
-          .split(",")
+          .split(/[,،]/)
           .map((word) => word.trim())
           .filter(Boolean);
       } else if (pairMatch) {
@@ -222,8 +250,8 @@ export function parseQuestions(input: string): ParseResult {
         errors.push(`${label}: najviše osam parova za povezivanje.`);
         return;
       }
-      const lefts = new Set(pairs.map((pair) => pair.left.toLocaleLowerCase("bs")));
-      const rights = pairs.map((pair) => pair.right.toLocaleLowerCase("bs"));
+      const lefts = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.left)));
+      const rights = pairs.map((pair) => normalizeArabicForMatch(pair.right));
       if (lefts.size !== pairs.length) {
         errors.push(`${label}: dvije stavke s lijeve strane su iste.`);
         return;
@@ -284,7 +312,7 @@ export function parseQuestions(input: string): ParseResult {
           let index = optionIndex(part, bank);
           if (index === null) {
             index = bank.findIndex(
-              (word) => word.toLocaleLowerCase("bs") === part.toLocaleLowerCase("bs"),
+              (word) => normalizeArabicForMatch(word) === normalizeArabicForMatch(part),
             );
             if (index < 0) index = null;
           }
@@ -311,7 +339,7 @@ export function parseQuestions(input: string): ParseResult {
       let correct: number | null = optionIndex(single, bank);
       if (correct === null) {
         const found = bank.findIndex(
-          (word) => word.toLocaleLowerCase("bs") === single.toLocaleLowerCase("bs"),
+          (word) => normalizeArabicForMatch(word) === normalizeArabicForMatch(single),
         );
         if (found >= 0) correct = found;
       }

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Check, Download, X } from "lucide-react";
@@ -12,7 +12,9 @@ import {
   sessions,
   students,
 } from "@/db/schema";
+import { GradeSelect } from "@/components/GradeSelect";
 import { PrintButton } from "@/components/PrintButton";
+import { GRADE_SCALE_LABEL, effectiveGrade, autoGrade } from "@/lib/grade-scale";
 import { Banner, PageHeader, StatRow } from "@/components/ui";
 import { formatDateTime, percent, pointWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
@@ -126,9 +128,9 @@ export default async function ResultsPage({
     .orderBy(questions.position);
 
   const studentRows = await db
-    .select({ id: students.id, name: students.name })
+    .select({ id: students.id, name: students.name, active: students.active })
     .from(students)
-    .where(and(eq(students.classId, session.classId), eq(students.active, true)))
+    .where(eq(students.classId, session.classId))
     .orderBy(students.name);
 
   const attemptRows = await db
@@ -137,6 +139,7 @@ export default async function ResultsPage({
       studentId: attempts.studentId,
       status: attempts.status,
       score: attempts.score,
+      gradeOverride: attempts.gradeOverride,
       submittedAt: attempts.submittedAt,
       leftAt: attempts.leftAt,
       leaveCount: attempts.leaveCount,
@@ -144,6 +147,16 @@ export default async function ResultsPage({
     })
     .from(attempts)
     .where(eq(attempts.sessionId, session.id));
+
+  // U prikazu ostaju i neaktivni učenici s pokušajem u sesiji (označeni
+  // kao neaktivni) — inače „predalo od ukupno“ pokaže X > Y. Aktivni bez
+  // pokušaja i dalje ulaze, neaktivni bez pokušaja ne.
+  const studentIdsWithAttempts = new Set(
+    attemptRows.map((attempt) => attempt.studentId),
+  );
+  const displayedStudents = studentRows.filter(
+    (student) => student.active || studentIdsWithAttempts.has(student.id),
+  );
 
   const attemptIds = attemptRows.map((attempt) => attempt.id);
   const answerRows =
@@ -154,6 +167,7 @@ export default async function ResultsPage({
             questionId: answers.questionId,
             value: answers.value,
             isCorrect: answers.isCorrect,
+            earnedPoints: answers.earnedPoints,
           })
           .from(answers)
           .where(inArray(answers.attemptId, attemptIds))
@@ -180,7 +194,7 @@ export default async function ResultsPage({
       <PageHeader
         meta={`${session.className} · ${formatDateTime(session.startedAt ?? session.createdAt)}`}
         title={`Rezultati · ${session.quizTitle}`}
-        description={`${submitted.length} od ${studentRows.length} učenika je predalo · maksimum ${maxPoints} ${pointWord(maxPoints)}`}
+        description={`${submitted.length} od ${displayedStudents.length} učenika je predalo · maksimum ${maxPoints} ${pointWord(maxPoints)}`}
         actions={
           <>
             <PrintButton />
@@ -212,7 +226,7 @@ export default async function ResultsPage({
 
       <StatRow
         items={[
-          { label: "Predalo", value: `${submitted.length}/${studentRows.length}` },
+          { label: "Predalo", value: `${submitted.length}/${displayedStudents.length}` },
           { label: "Prosjek", value: `${average.toFixed(1)}/${maxPoints}` },
           { label: "Prosjek %", value: `${percent(average, maxPoints)}%` },
         ]}
@@ -222,8 +236,11 @@ export default async function ResultsPage({
         <div className="mb-4">
           <h2 className="section-title">Matrica odgovora</h2>
           <p className="mt-1 text-xs text-muted">
-            Zeleno = tačno, crveno = netačno. Pređi mišem preko slova za pun
-            odgovor.
+            Zeleno = tačno, crveno = netačno (uz slovo i bodove u koloni
+            desno). Klikni ili tapni slovo za pun odgovor.
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            Ocjena se predlaže automatski iz procenta ({GRADE_SCALE_LABEL}). Izbor pored ocjene je mijenja ručno; „Auto“ vraća prijedlog iz procenta. Zvjezdica (*) označava ručno promijenjenu ocjenu.
           </p>
           <p className="mt-1 text-xs text-muted">
             „Napustio test” znači da je učenik sakrio stranicu tokom rada. Ako
@@ -249,10 +266,11 @@ export default async function ResultsPage({
                 ))}
                 <th className="px-3 py-2.5 text-center font-semibold">Bodovi</th>
                 <th className="px-3 py-2.5 text-center font-semibold">%</th>
+                <th className="px-3 py-2.5 text-center font-semibold">Ocjena</th>
               </tr>
             </thead>
             <tbody>
-              {studentRows.map((student) => {
+              {displayedStudents.map((student) => {
                 const attempt = attemptRows.find(
                   (row) => row.studentId === student.id,
                 );
@@ -266,6 +284,11 @@ export default async function ResultsPage({
                       <span className="block max-w-[13rem] truncate">
                         {student.name}
                       </span>
+                      {!student.active ? (
+                        <span className="block text-[10px] font-normal text-muted">
+                          neaktivan
+                        </span>
+                      ) : null}
                       {!attempt ? (
                         <span className="text-[10px] font-normal text-muted">nije pristupio</span>
                       ) : attempt.status !== "submitted" ? (
@@ -290,7 +313,7 @@ export default async function ResultsPage({
                       ) : null}
                     </td>
 
-                    {questionRows.map((question) => {
+                    {questionRows.map((question, questionIndex) => {
                       const answer = studentAnswers.find(
                         (row) => row.questionId === question.id,
                       );
@@ -307,19 +330,41 @@ export default async function ResultsPage({
                       }
 
                       return (
-                        <td key={question.id} className="px-1.5 py-2 text-center">
-                          <span
-                            className={
-                              answer.isCorrect
-                                ? "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-forest-wash px-1.5 text-xs font-semibold text-forest-deep"
-                                : "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-pencil-wash px-1.5 text-xs font-semibold text-pencil"
-                            }
-                            title={`${answerTitle(question, answer.value)}${
-                              answer.isCorrect ? " · tačno" : " · netačno"
-                            }`}
-                          >
-                            {answerLabel(question, answer.value)}
-                          </span>
+                        <td
+                          key={question.id}
+                          className="px-1.5 py-2 text-center align-top"
+                        >
+                          <details>
+                            <summary
+                              aria-label={`Pitanje ${questionIndex + 1}, ${answer.isCorrect ? "tačno" : "netačno"}, ${answer.earnedPoints} od ${question.points} bodova. Klikni ili tapni za pun odgovor.`}
+                              className={
+                                (answer.isCorrect
+                                  ? "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-forest-wash px-1.5 text-xs font-semibold text-forest-deep"
+                                  : "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-pencil-wash px-1.5 text-xs font-semibold text-pencil") +
+                                " cursor-pointer select-none [&::-webkit-details-marker]:hidden"
+                              }
+                            >
+                              {answerLabel(question, answer.value)}
+                            </summary>
+                            <div className="mx-auto mt-1.5 w-52 max-w-[13rem] rounded-xs border border-rule bg-paper p-2 text-left text-xs leading-relaxed break-words">
+                              <p>
+                                <span className="font-semibold text-ink">
+                                  Tvoj odgovor:
+                                </span>{" "}
+                                {answerTitle(question, answer.value)}
+                              </p>
+                              <p className="mt-1">
+                                <span className="font-semibold text-ink">
+                                  Tačan odgovor:
+                                </span>{" "}
+                                {answerTitle(question, question.correct)}
+                              </p>
+                              <p className="mt-1 text-muted">
+                                {answer.isCorrect ? "Tačno" : "Netačno"} ·{" "}
+                                {answer.earnedPoints} od {question.points} bodova
+                              </p>
+                            </div>
+                          </details>
                         </td>
                       );
                     })}
@@ -338,6 +383,22 @@ export default async function ResultsPage({
                     </td>
                     <td className="px-3 py-2.5 text-center tabular-nums text-muted">
                       {attempt ? `${percent(attempt.score, maxPoints)}%` : "—"}
+                    </td>
+                    <td className="px-3 py-2.5 text-center">
+                      {attempt && attempt.status === "submitted" ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className="inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-forest-wash px-1.5 text-sm font-bold text-forest-deep"
+                            title={attempt.gradeOverride !== null ? `Ručno promijenjeno (automatski prijedlog: ${autoGrade(attempt.score, maxPoints)})` : "Automatska ocjena iz procenta"}
+                          >
+                            {effectiveGrade(attempt.score, maxPoints, attempt.gradeOverride)}
+                            {attempt.gradeOverride !== null ? <span className="text-[9px]">*</span> : null}
+                          </span>
+                          <GradeSelect sessionId={session.id} attemptId={attempt.id} auto={autoGrade(attempt.score, maxPoints)} override={attempt.gradeOverride} />
+                        </span>
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
                     </td>
                   </tr>
                 );

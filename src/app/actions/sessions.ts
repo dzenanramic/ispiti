@@ -1,11 +1,10 @@
 "use server";
 
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, ne, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import {
-  answers,
   attempts,
   questions,
   sessions,
@@ -14,13 +13,22 @@ import {
 } from "@/db/schema";
 import { generateToken } from "@/lib/codes";
 import { createLobbySession } from "@/lib/session-create";
-import { scoreAnswers } from "@/lib/grading";
+import { finalizeAttemptTx } from "@/lib/attempts";
+import { maxScore } from "@/lib/grading";
 import { requireUser } from "@/lib/guard";
 
 function parseDuration(value: FormDataEntryValue | null): number {
   const duration = Number(value);
   if (!Number.isInteger(duration)) return 300;
   return Math.min(900, Math.max(120, duration));
+}
+
+/** Prihvati samo interne putanje (bez `//` i `\`); ostalo pada na podrazuvanu. */
+function safeFallbackPath(value: string): string {
+  const fallback = "/teacher/quizzes";
+  if (!value.startsWith("/") || value.startsWith("//")) return fallback;
+  if (/[\\\u0000-\u0020]/.test(value)) return fallback;
+  return value;
 }
 
 async function loadOwnedSession(sessionId: string) {
@@ -65,7 +73,7 @@ export async function startQuizSessionAction(formData: FormData): Promise<void> 
   const quizId = String(formData.get("quizId") ?? "");
   const classId = String(formData.get("classId") ?? "");
   const durationSeconds = parseDuration(formData.get("duration"));
-  const fallback = String(formData.get("fallback") ?? "/teacher/quizzes");
+  const fallback = safeFallbackPath(String(formData.get("fallback") ?? "/teacher/quizzes"));
 
   const result = await createLobbySession({
     user,
@@ -83,17 +91,21 @@ export async function startQuizSessionAction(formData: FormData): Promise<void> 
 
 export async function startSessionAction(sessionId: string): Promise<void> {
   const { session } = await loadOwnedSession(sessionId);
-  if (session.status !== "lobby") return;
 
   const now = new Date();
-  await db
+  const started = await db
     .update(sessions)
     .set({
       status: "active",
       startedAt: now,
       endsAt: new Date(now.getTime() + session.durationSeconds * 1000),
     })
-    .where(eq(sessions.id, sessionId));
+    .where(and(eq(sessions.id, sessionId), eq(sessions.status, "lobby")))
+    .returning({ id: sessions.id });
+
+  if (started.length === 0) {
+    throw new Error("Sjednica je već pokrenuta.");
+  }
 
   revalidatePath(`/teacher/sessions/${sessionId}`);
 }
@@ -106,38 +118,30 @@ export async function closeSessionAction(sessionId: string): Promise<void> {
   // stigne prije nego što zaključamo sesiju. Bez ovoga se gubi zadnji odgovor.
   await new Promise((resolve) => setTimeout(resolve, 700));
 
-  const quizQuestions = await db
-    .select({ id: questions.id, type: questions.type, correct: questions.correct, points: questions.points })
-    .from(questions)
-    .where(eq(questions.quizId, session.quizId));
+  // Sve u jednoj transakciji: zaključaj svaki pokušaj (isti uslovni upis kao
+  // u `finalizeAttempt`) pa zatvori sesiju. Već predani pokušaji ostaju netaknuti.
+  await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ status: sessions.status })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .limit(1);
+    if (!current || current.status === "closed") return;
 
-  const sessionAttempts = await db
-    .select()
-    .from(attempts)
-    .where(eq(attempts.sessionId, sessionId));
+    const sessionAttempts = await tx
+      .select({ id: attempts.id })
+      .from(attempts)
+      .where(eq(attempts.sessionId, sessionId));
 
-  for (const attempt of sessionAttempts) {
-    if (attempt.status === "submitted") continue;
-    const answerRows = await db
-      .select({ questionId: answers.questionId, value: answers.value })
-      .from(answers)
-      .where(eq(answers.attemptId, attempt.id));
-    const score = scoreAnswers(quizQuestions, answerRows);
-    await db
-      .update(attempts)
-      .set({
-        status: "submitted",
-        score,
-        submittedAt: new Date(),
-        submitReason: "closed",
-      })
-      .where(eq(attempts.id, attempt.id));
-  }
+    for (const attempt of sessionAttempts) {
+      await finalizeAttemptTx(tx, attempt.id, session.quizId, "closed");
+    }
 
-  await db
-    .update(sessions)
-    .set({ status: "closed", closedAt: new Date() })
-    .where(eq(sessions.id, sessionId));
+    await tx
+      .update(sessions)
+      .set({ status: "closed", closedAt: new Date() })
+      .where(and(eq(sessions.id, sessionId), ne(sessions.status, "closed")));
+  });
 
   revalidatePath(`/teacher/sessions/${sessionId}`);
   revalidatePath(`/teacher/sessions/${sessionId}/results`);
@@ -149,8 +153,10 @@ export async function extendSessionAction(
 ): Promise<void> {
   const { session } = await loadOwnedSession(sessionId);
   if (session.status !== "active" || !session.endsAt) return;
+  if (!Number.isFinite(seconds)) return;
+  const boundedSeconds = Math.min(1800, Math.max(30, Math.round(seconds)));
 
-  const nextEndsAt = new Date(session.endsAt.getTime() + seconds * 1000);
+  const nextEndsAt = new Date(session.endsAt.getTime() + boundedSeconds * 1000);
   await db
     .update(sessions)
     .set({ endsAt: nextEndsAt })
@@ -195,14 +201,19 @@ export async function setManualScoreAction(
 
   if (!student) return;
 
+  if (!Number.isFinite(score)) return;
+
   const quizQuestions = await db
-    .select({ points: questions.points })
+    .select({
+      points: questions.points,
+      type: questions.type,
+      correct: questions.correct,
+      pairs: questions.pairs,
+    })
     .from(questions)
     .where(eq(questions.quizId, session.quizId));
-  const max = quizQuestions.reduce((total, question) => total + question.points, 0);
+  const max = maxScore(quizQuestions);
   const value = Math.max(0, Math.min(Math.round(score), max));
-
-  if (!Number.isFinite(value)) return;
 
   const [existing] = await db
     .select({ id: attempts.id, status: attempts.status })
@@ -212,16 +223,27 @@ export async function setManualScoreAction(
     )
     .limit(1);
 
+  // Dok test traje smije se mijenjati rezultat samo već predanog pokušaja.
+  if (session.status === "active" && existing?.status !== "submitted") {
+    throw new Error("Ne možeš upisati rezultat dok test još traje i učenik nije predao test.");
+  }
+
   if (existing) {
     await db
       .update(attempts)
-      .set({
-        status: "submitted",
-        score: value,
-        submittedAt: new Date(),
-        // Ne prepisuj razlog (npr. „left”) ako je učenik već predao.
-        ...(existing.status === "submitted" ? {} : { submitReason: "manual" }),
-      })
+      .set(
+        existing.status === "submitted"
+          ? // Ručna promjena predanog rezultata poništava ručnu ocjenu;
+            // vrijeme i razlog predaje ostaju netaknuti.
+            { score: value, gradeOverride: null }
+          : {
+              status: "submitted",
+              score: value,
+              submittedAt: new Date(),
+              submitReason: "manual",
+              gradeOverride: null,
+            },
+      )
       .where(eq(attempts.id, existing.id));
   } else {
     await db.insert(attempts).values({
@@ -246,6 +268,7 @@ export async function resetAttemptAction(attemptId: string): Promise<void> {
     .select({
       id: attempts.id,
       sessionId: attempts.sessionId,
+      status: attempts.status,
       teacherId: sessions.teacherId,
     })
     .from(attempts)
@@ -255,8 +278,12 @@ export async function resetAttemptAction(attemptId: string): Promise<void> {
 
   if (!row) return;
   if (user.role !== "admin" && row.teacherId !== user.id) return;
+  // Predan pokušaj je historija — nikad ga ne briši.
+  if (row.status === "submitted") return;
 
-  await db.delete(attempts).where(eq(attempts.id, attemptId));
+  await db
+    .delete(attempts)
+    .where(and(eq(attempts.id, attemptId), ne(attempts.status, "submitted")));
   revalidatePath(`/teacher/sessions/${row.sessionId}`);
   revalidatePath(`/teacher/sessions/${row.sessionId}/results`);
 }
@@ -306,12 +333,53 @@ export async function releaseStudentDeviceAction(
 
     await tx
       .delete(attempts)
-      .where(and(eq(attempts.sessionId, sessionId), ownedAttempt));
+      .where(
+        and(
+          eq(attempts.sessionId, sessionId),
+          ownedAttempt,
+          // Predani pokušaji (historija) se ovim nikad ne brišu.
+          ne(attempts.status, "submitted"),
+        ),
+      );
   });
 
   revalidatePath(`/teacher/sessions/${sessionId}`);
   revalidatePath(`/teacher/sessions/${sessionId}/results`);
   revalidatePath(`/teacher/classes/${session.classId}`);
+}
+
+/**
+ * Ručna ocjena nastavnika za jedan predat pokušaj. Vrijednost "auto" (ili
+ * prazno) briše izmjenu i vraća automatsku ocjenu iz procenta.
+ */
+export async function setGradeOverrideAction(
+  formData: FormData,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sessionId = String(formData.get("sessionId") ?? "");
+  const attemptId = String(formData.get("attemptId") ?? "");
+  const raw = String(formData.get("value") ?? "auto").trim();
+  const { session } = await loadOwnedSession(sessionId);
+  if (raw !== "auto" && raw !== "") {
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 1 || value > 5) {
+      return { ok: false, error: "Ocjena mora biti broj od 1 do 5 ili automatska." };
+    }
+  }
+  const override =
+    raw === "auto" || raw === "" ? null : Number(raw);
+  const updated = await db
+    .update(attempts)
+    .set({ gradeOverride: override })
+    .where(and(eq(attempts.id, attemptId), eq(attempts.sessionId, session.id), eq(attempts.status, "submitted")))
+    .returning({ id: attempts.id });
+
+  if (updated.length === 0) {
+    return { ok: false, error: "Pokušaj nije pronađen ili još nije predan." };
+  }
+
+  revalidatePath(`/teacher/sessions/${session.id}/results`);
+  revalidatePath(`/teacher/classes/${session.classId}/grades`);
+  return { ok: true };
 }
 
 export async function removeSessionAction(sessionId: string): Promise<void> {

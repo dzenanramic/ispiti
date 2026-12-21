@@ -12,9 +12,10 @@ import {
   students,
   teachers,
 } from "@/db/schema";
-import { EmptyState, PageHeader, StatRow } from "@/components/ui";
+import { Banner, EmptyState, PageHeader, StatRow } from "@/components/ui";
 import { formatDate, percent, pointWord, studentWord, testWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
+import { GRADE_SCALE_LABEL, effectiveGrade, gradeFromPercent } from "@/lib/grade-scale";
 
 export const metadata = { title: "Uspjeh" };
 
@@ -95,6 +96,7 @@ export default async function SuccessPage({
             studentId: attempts.studentId,
             status: attempts.status,
             score: attempts.score,
+            gradeOverride: attempts.gradeOverride,
           })
           .from(attempts)
           .where(inArray(attempts.sessionId, sessionIds))
@@ -113,7 +115,11 @@ export default async function SuccessPage({
 
   const rows = studentRows.map((student) => {
     let totalScore = 0;
+    // Nazivnik je zbir maksimuma SAMO testova koje je učenik predao —
+    // odsutan/nepredan test ne ulazi ni u brojnik ni u nazivnik.
+    let submittedMax = 0;
     let graded = 0;
+    let hasOverride = false;
 
     const cells = gradedSessions.map((session) => {
       const attempt = attemptRows.find(
@@ -122,14 +128,21 @@ export default async function SuccessPage({
       const max = maxByQuiz.get(session.quizId) ?? 0;
 
       if (!attempt) return { session, attempt: null, max };
+      if (attempt.status !== "submitted") {
+        // Bez predaje nema skora ni ocjene u ćeliji — samo „—“.
+        return { session, attempt, max };
+      }
 
       totalScore += attempt.score;
-      if (attempt.status === "submitted") graded += 1;
+      submittedMax += max;
+      graded += 1;
+      if (attempt.gradeOverride !== null) hasOverride = true;
       return { session, attempt, max };
     });
 
-    const pct = graded > 0 ? percent(totalScore, totalMax) : null;
-    return { student, cells, totalScore, graded, pct };
+    const pct =
+      graded > 0 && submittedMax > 0 ? percent(totalScore, submittedMax) : null;
+    return { student, cells, totalScore, submittedMax, graded, hasOverride, pct };
   });
 
   const withResults = rows.filter((row) => row.graded > 0);
@@ -145,7 +158,7 @@ export default async function SuccessPage({
       <PageHeader
         meta={cls.schoolYear}
         title={cls.name}
-        description="Uspjeh učenika po završenim testovima — bodovi se sabiraju, bez ocjena."
+        description="Uspjeh učenika po završenim testovima — bodovi, procenat i ocjena (automatski iz procenta, ručno promjenjiva na rezultatima testa)."
         actions={
           <a href={`/api/classes/${cls.id}/export`} className="btn btn-secondary">
             <Download className="h-4 w-4" />
@@ -153,6 +166,21 @@ export default async function SuccessPage({
           </a>
         }
       />
+
+      {studentRows.length > 0 && gradedSessions.length > 0 ? (
+        <div className="mb-6">
+          <Banner tone="info">
+            <p className="text-xs leading-relaxed">
+              <span className="font-semibold">Ključ:</span> crveno = ispod 50%.
+              „—“ znači da učenik nije pristupio ili nije predao test i ne ulazi
+              u ukupni procenat. Ukupni procenat i ocjena računaju se samo iz
+              predanih testova. * pored ukupne ocjene znači da red sadrži ručno
+              promijenjenu ocjenu po testu — ručne ispravke ne ulaze u ukupnu
+              ocjenu.
+            </p>
+          </Banner>
+        </div>
+      ) : null}
 
       <div className="mb-6 flex gap-1 border-b border-rule text-sm">
         <Link
@@ -229,12 +257,13 @@ export default async function SuccessPage({
                       </span>
                     </th>
                   ))}
+                  <th className="px-3 py-2.5 text-center font-semibold">Ocjena</th>
                   <th className="px-3 py-2.5 text-center font-semibold">Ukupno</th>
                   <th className="px-3 py-2.5 font-semibold">Uspjeh</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ student, cells, totalScore, pct }) => (
+                {rows.map(({ student, cells, totalScore, submittedMax, graded, hasOverride, pct }) => (
                   <tr key={student.id} className="border-b border-rule last:border-0">
                     <td className="sticky left-0 z-10 bg-paper px-4 py-3 font-medium">
                       <span className="block max-w-[13rem] truncate">
@@ -243,25 +272,18 @@ export default async function SuccessPage({
                     </td>
 
                     {cells.map(({ session, attempt, max }) => {
-                      if (!attempt) {
+                      if (!attempt || attempt.status !== "submitted") {
+                        const label = attempt
+                          ? "Nije predao test"
+                          : "Nije pristupio testu";
                         return (
                           <td
                             key={session.id}
                             className="px-3 py-3 text-center text-muted"
-                            title="Nije pristupio"
+                            aria-label={label}
+                            title={label}
                           >
                             —
-                          </td>
-                        );
-                      }
-
-                      if (attempt.status !== "submitted") {
-                        return (
-                          <td
-                            key={session.id}
-                            className="px-3 py-3 text-center text-xs text-muted"
-                          >
-                            u toku
                           </td>
                         );
                       }
@@ -273,15 +295,44 @@ export default async function SuccessPage({
                             {attempt.score}
                           </span>
                           <span className="text-xs text-muted">/{max}</span>
+                          <span className="block text-[11px] font-bold text-forest-deep" title={attempt.gradeOverride !== null ? "Ručno promijenjena ocjena" : "Automatska ocjena iz procenta"}>
+                            ocjena {effectiveGrade(attempt.score, max, attempt.gradeOverride)}{attempt.gradeOverride !== null ? "*" : ""}
+                          </span>
                         </td>
                       );
                     })}
 
-                    <td className="px-3 py-3 text-center font-semibold tabular-nums">
-                      {totalScore}
-                      <span className="text-xs font-normal text-muted">
-                        /{totalMax}
-                      </span>
+                    <td
+                      className="px-3 py-3 text-center font-bold text-forest-deep tabular-nums"
+                      aria-label={
+                        pct === null
+                          ? "Nema predanih testova"
+                          : hasOverride
+                            ? `Ukupna ocjena ${gradeFromPercent(pct)}, iz procenta predanih testova; red sadrži ručno promijenjenu ocjenu po testu`
+                            : undefined
+                      }
+                      title={
+                        hasOverride && pct !== null
+                          ? "Ukupna ocjena iz procenta predanih testova; ručna ocjena po testu ne ulazi u ukupnu ocjenu"
+                          : undefined
+                      }
+                    >
+                      {pct === null ? "—" : `${gradeFromPercent(pct)}${hasOverride ? "*" : ""}`}
+                    </td>
+                    <td
+                      className="px-3 py-3 text-center font-semibold tabular-nums"
+                      aria-label={graded === 0 ? "Nema predanih testova" : undefined}
+                    >
+                      {graded === 0 ? (
+                        "—"
+                      ) : (
+                        <>
+                          {totalScore}
+                          <span className="text-xs font-normal text-muted">
+                            /{submittedMax}
+                          </span>
+                        </>
+                      )}
                     </td>
 
                     <td className="px-3 py-3">
@@ -313,8 +364,13 @@ export default async function SuccessPage({
 
       <p className="mt-4 flex items-start gap-1.5 text-xs leading-relaxed text-muted">
         <Percent className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        Odsutni učenici imaju „—“ u koloni testa i ne ulaze u prosjek. Ocjene se ne
-        unose ovdje — aplikacija samo sabira bodove, a ocjenu daješ ti.
+        Ukupni procenat i ukupna ocjena računaju se samo iz testova koje je
+        učenik predao; odsutni i nepredani testovi („—“) ne ulaze ni u brojnik
+        ni u nazivnik. Ocjena u koloni testa je automatska iz procenta (
+        {GRADE_SCALE_LABEL}), a na rezultatima testa možeš je ručno promijeniti.
+        Zvjezdica (*) pored ukupne ocjene znači da red sadrži ručno promijenjenu
+        ocjenu po testu; ručne ispravke po testu ne ulaze u ukupnu ocjenu, koja
+        se računa iz ukupnog procenta predanih testova.
       </p>
     </>
   );

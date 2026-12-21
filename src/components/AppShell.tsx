@@ -20,7 +20,7 @@ export function AppShell({
         Preskoči na sadržaj
       </a>
 
-      <aside className="sticky top-0 hidden h-screen flex-col justify-between bg-paper-deep px-5 py-7 lg:flex">
+      <aside className="no-print sticky top-0 hidden h-screen flex-col justify-between bg-paper-deep px-5 py-7 lg:flex">
         <div>
           <Brand />
           <div className="mt-11">
@@ -48,7 +48,7 @@ export function AppShell({
       </aside>
 
       <div className="flex min-w-0 flex-col">
-        <header className="sticky top-0 z-20 border-b border-rule bg-paper lg:hidden">
+        <header className="no-print sticky top-0 z-20 border-b border-rule bg-paper lg:hidden">
           <div className="flex items-center justify-between px-4 py-3">
             <Brand />
             <form action={logoutAction}>

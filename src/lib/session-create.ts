@@ -14,6 +14,17 @@ function clampDuration(value: number): number {
   return Math.min(900, Math.max(120, value));
 }
 
+/** PostgreSQL `23505` (unique violation), i kroz `cause` iz Drizzle omotača. */
+function isUniqueViolation(error: unknown, depth = 0): boolean {
+  if (depth > 3 || !error || typeof error !== "object") return false;
+  const record = error as Record<string, unknown>;
+  if (record.code === "23505") return true;
+  if (typeof record.message === "string" && record.message.includes("duplicate key")) {
+    return true;
+  }
+  return isUniqueViolation(record.cause, depth + 1);
+}
+
 /**
  * Otvara lobby sesiju za kviz u njegovom razredu.
  *
@@ -113,17 +124,32 @@ export async function createLobbySession({
     code = generateCode();
   }
 
-  const [created] = await db
-    .insert(sessions)
-    .values({
-      quizId: quiz.id,
-      classId: cls.id,
-      teacherId: cls.teacherId,
-      code,
-      durationSeconds: clampDuration(durationSeconds),
-      status: "lobby",
-    })
-    .returning();
+  let created: { id: string };
+  try {
+    const [row] = await db
+      .insert(sessions)
+      .values({
+        quizId: quiz.id,
+        classId: cls.id,
+        teacherId: cls.teacherId,
+        code,
+        durationSeconds: clampDuration(durationSeconds),
+        status: "lobby",
+      })
+      .returning();
+    created = row;
+  } catch (error) {
+    // Paralelni start je u međuvremenu otvorio test za ovaj razred
+    // (djelimični jedinstveni indeks), pa insert pada na ograničenju.
+    if (isUniqueViolation(error)) {
+      return {
+        ok: false,
+        error:
+          "U ovom odjeljenju je već otvoren test. Zatvori ga prije nego što otvoriš novi.",
+      };
+    }
+    throw error;
+  }
 
   revalidatePath(`/teacher/classes/${cls.id}`);
   revalidatePath("/teacher/quizzes");

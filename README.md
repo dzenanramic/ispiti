@@ -23,7 +23,7 @@ Aplikacija je napravljena za jednu školu i više nastavnika. Pilot predmet je h
 
 **Ocjena**
 
-Bodovi iz svih testova se sabiraju u pregledu uspjeha odjeljenja. Ocjenu i dalje daje nastavnik — aplikacija je ne upisuje, ne predlaže završnu ocjenu i nije povezana sa e-dnevnikom.
+Bodovi iz svih testova se sabiraju u pregledu uspjeha odjeljenja. Ocjena se predlaže automatski iz procenta (1: 0–40%, 2: 41–55%, 3: 56–70%, 4: 71–85%, 5: 86–100%) i prikazuje odmah uz rezultat; nastavnik je može ručno promijeniti na rezultatima testa (zvjezdica * označava ručnu izmjenu). Procenat se zaokružuje na cijeli broj prije poređenja s pragovima, a ukupni procenat u pregledu uspjeha sabira samo predate pokušaje. Aplikacija ocjenu ne upisuje u e-dnevnik i nije s njim povezana.
 
 ---
 
@@ -37,7 +37,7 @@ Bodovi iz svih testova se sabiraju u pregledu uspjeha odjeljenja. Ocjenu i dalje
   - dopuna iz ponuđenih riječi (word bank — učenik tapne riječ, ne kuca; 1 bod).
   - hadis / tekst sa više praznina (word bank za sve praznine — učenik tapne
     prazninu, pa riječ; arapski tekst se čita zdesna nalijevo, a oznake
-    `(1)`, `(2)`… ostaju uz svoju prazninu; 1 bod).
+    `(1)`, `(2)`… ostaju uz svoju prazninu; **1 bod po tačnoj praznini**).
   - povezivanje parova (učenik tapne stavku lijevo, pa njenu stavku desno;
     desna kolona je izmiješana; **1 bod po tačno spojenom paru**, pa pitanje sa
     6 parova nosi 6 bodova).
@@ -110,7 +110,7 @@ Praznine: namjerama; zanijetio; ostvariti
 - `qrcode` za QR kod na serveru
 - Vercel + Supabase (Postgres) u produkciji
 
-Nema AI generisanja pitanja i nema uvoza `.docx`/PDF-a u MVP-u — nastavnik unosi pitanja sam. To je namjerno: nema rizika da AI izmisli tačan odgovor, a unos 5 pitanja traje nekoliko minuta.
+AI uvoz postoji, ali je samo pomoć pri unosu: AI predloži pitanja iz `.docx`/`.txt` dokumenta ili zalijepljenog teksta (DeepSeek), a nastavnik predlog uvijek pregleda u editoru prije čuvanja. Ručni unos i šablonski uvoz rade i bez AI ključa.
 
 ---
 
@@ -205,18 +205,18 @@ DATABASE_URL="<pooler-url>" \
 npm run db:admin -- admin@skola.ba "jaka-lozinka" "Ime Prezime"
 ```
 
-Ne pokreći `db:seed` u produkciji — ubacio bi demo učenike i slabe lozinke.
+Ne pokreći `db:seed` u produkciji — ubacio bi demo učenike i slabe lozinke. Seed to u produkciji (`NODE_ENV=production`) odbija osim uz `ISPITI_ALLOW_DEMO_SEED=true` i jake `SEED_ADMIN_PASSWORD`/`SEED_TEACHER_PASSWORD` iz okruženja.
 
 ### 3. Vercel
 
 - Import repozitorija; framework se prepoznaje kao Next.js.
 - Environment variables:
   - `DATABASE_URL` — Supabase pooler URL (`?sslmode=require`)
-  - `AUTH_SECRET` — `openssl rand -hex 32`
+  - `AUTH_SECRET` — `openssl rand -hex 32` (**obavezan — bez njega aplikacija se ne pokreće**)
   - `NEXT_PUBLIC_APP_URL` — `https://tvoja-adresa.vercel.app` (ili custom domena)
 - Deploy.
 
-`NEXT_PUBLIC_APP_URL` određuje šta QR kod kodira. Ako ga ne postaviš, koristi se host iz zahtjeva — ali ga je bolje eksplicitno postaviti, posebno sa custom domenom.
+`NEXT_PUBLIC_APP_URL` određuje šta QR kod kodira. Mora biti samo origin (šema + host, bez putanje); neispravna vrijednost se ignoriše uz upozorenje u logu. Ako ga ne postaviš, koristi se host iz zahtjeva — ali ga je bolje eksplicitno postaviti, posebno sa custom domenom.
 
 ### 4. Održavanje
 
@@ -238,6 +238,7 @@ DATABASE_URL="<pooler-url>" npm run db:password -- profesor@skola.ba "nova-lozin
 | `npm run dev` | Razvojni server |
 | `npm run build` / `npm start` | Produkcioni build i server |
 | `npm run lint` | ESLint |
+| `npm test` | Vitest jedinični testovi (`src/lib/*.test.ts`) |
 | `npm run db:generate` | Generiše SQL migraciju iz šeme |
 | `npm run db:migrate` | Primjenjuje migracije (`DIRECT_URL` ili `DATABASE_URL`) |
 | `npm run db:seed` | Demo podaci (samo lokalno) |
@@ -270,9 +271,9 @@ Kviz pripada jednom razredu, a sesija je jedno izvođenje tog kviza. Ako isti sa
 - **Napuštanje testa se detektuje, ne sprečava.** Preglednik ne može blokirati home dugme ni app switcher. Aplikacija sluša `visibilitychange` i `pagehide`, beleži napuštanje (vrijeme i broj) i predaje test kada se učenik vrati — i poslije reloada ili ponovnog otvaranja taba. Kratak poziv ili poruka takođe može predati test; zato je upozorenje prikazano prije i tokom testa. Split-screen, drugi telefon ili VPN ostaju zaobići; za pravu zaključanost potreban je kiosk režim (Android screen pinning/MDM, iOS Guided Access) ili native aplikacija.
 - **Kasni ulazak** je dozvoljen dok nastavnik ne zaključa ulaz ili ne istekne vrijeme. Učenik dobija preostalo vrijeme.
 - **Jedan pokušaj** po učeniku po sesiji. Nastavnik može poništiti pokušaj, osloboditi uređaj i ručno upisati bodove.
-- **Nema djelimičnih bodova**: 1 pitanje = 1 bod; tačno ili netačno.
+- **Djelimični bodovi postoje** kod povezivanja (1 bod po tačno spojenom paru) i kod praznina iz više riječi (1 bod po tačnoj praznini). Ostali tipovi nose svoje bodove (podrazumijevano 1).
 - **Nema e-dnevnika**, roditeljskog portala ni sinhronizacije sa Google Classroomom.
-- **Nema AI-a ni uvoza dokumenata.** Sljedeći korak, ako se pokaže potreba, je da AI predloži pitanja iz `.docx` lekcije, a nastavnik ih pregleda i izmijeni.
+- **AI uvoz je opcioni i bez ključa ne radi.** Zahtijeva `DEEPSEEK_API_KEY`; dokument se šalje AI provajderu samo radi predloga i ne čuva na serveru (vidi „AI uvoz“ iznad).
 - **Nema emaila**: reset lozinke radi administrator preko CLI-ja ili nastavnik preko stranice **Nalog**. Promjena lozinke odjavljuje sve ostale uređaje.
 - **Nema service workera**: ako je telefon potpuno offline, sama stranica se ne može učitati. Odgovori ipak ostaju u `localStorage` i vraćaju se čim se stranica učita sa mrežom; predaja se ne izvršava dok odgovori ne stignu na server.
 - **Nema brisanja odjeljenja** u UI-u; učenici se deaktiviraju da historija ostane. Podaci se čuvaju do kraja školske godine; za brisanje je potreban SQL/dogovor.
@@ -309,8 +310,7 @@ drizzle/              SQL migracije
 
 ## Roadmap (poslije pilota)
 
-- AI predlog pitanja iz `.docx`/PDF lekcije, sa obaveznim pregledom nastavnika.
-- Tip „spoji tačno" i djelimični bodovi.
+- AI predlog pitanja iz PDF lekcije (docx/txt već postoje), sa obaveznim pregledom nastavnika.
 - Uvoz spiska učenika iz CSV-a.
 - AI varijanta B istog kviza (ista pitanja, drugačiji redoslijed/distraktori).
 - PWA/offline keš za slabu školsku mrežu.

@@ -6,6 +6,7 @@ type ReasoningEffort = "none" | "low";
 import {
   countBlanks,
   ensureBlanksForLabels,
+  normalizeArabicForMatch,
   normalizeBlankMarkers,
 } from "@/lib/parse-questions";
 import type { QuestionInput, QuestionPair, QuestionType } from "@/lib/types";
@@ -121,7 +122,7 @@ function resolveOptionIndex(
 
     const exact = options.findIndex(
       (option) =>
-        option.toLocaleLowerCase("bs") === trimmed.toLocaleLowerCase("bs"),
+        normalizeArabicForMatch(option) === normalizeArabicForMatch(trimmed),
     );
     return exact >= 0 ? exact : null;
   }
@@ -189,7 +190,7 @@ function cleanQuestions(
   for (const raw of questions.slice(0, MAX_QUESTIONS)) {
     const prompt = raw.prompt.trim();
     if (!prompt) continue;
-    const key = prompt.toLocaleLowerCase("bs");
+    const key = normalizeArabicForMatch(prompt);
     if (seen.has(key)) continue;
 
     if (raw.type === "tf") {
@@ -208,8 +209,8 @@ function cleanQuestions(
     if (raw.type === "matching") {
       const pairs = collectPairs(raw);
       if (pairs.length < 2) continue;
-      const lefts = new Set(pairs.map((pair) => pair.left.toLocaleLowerCase("bs")));
-      const rights = new Set(pairs.map((pair) => pair.right.toLocaleLowerCase("bs")));
+      const lefts = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.left)));
+      const rights = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.right)));
       // Ako se strana ponavlja, parovi nisu jednoznačni — preskoči pitanje.
       if (lefts.size !== pairs.length || rights.size !== pairs.length) continue;
       if (raw.needsReview) inferredAnswers += 1;
@@ -351,9 +352,10 @@ PRAVILA:
 - Jezik pitanja je bosanski. Arapski tekst sačuvaj kako jeste, bez prevođenja.
 - ARAPSKI I PRAZNINE („cloze" i „cloze_multi") — arapske rečenice, harakat
   (tashkeel) i mjesta praznina prenesi doslovno i u izvornom redoslijedu.
-  Praznine iz izvora (_____ , ..., …, [___]) uvijek piši kao _____ — nikad ih
+  Praznine iz izvora (_____ , [___] ili kashida) uvijek piši kao _____ — nikad ih
   ne izostavljaj, ne popunjavaj unaprijed pravom riječju i ne prevodi arapski
-  tekst oko njih. Svaka praznina iz dokumenta mora ostati jedna praznina. Ako
+  tekst oko njih. Trotačka (... ili …) u tekstu NIJE praznina — to je obična
+  elipsa, pa je prenesi doslovno i ne pretvaraj u _____. Svaka praznina iz dokumenta mora ostati jedna praznina. Ako
   PDF ekstrakcija izvrće redoslijed oko praznine (npr. „1_____)" ili „(2_____"),
   napiši je standardno: _____ (n).
 - Ako zadatak dopunjavanja NEMA banku riječi u dokumentu, sam predloži banku
@@ -576,10 +578,6 @@ async function callDeepSeek(_sourceName: string, text: string): Promise<string> 
     return first.content;
   }
 
-  if (first.content && extractJson(first.content) !== null) {
-    return first.content;
-  }
-
   if (first.httpStatus === 401 || first.httpStatus === 402) {
     throw new Error(
       first.httpStatus === 401
@@ -633,6 +631,14 @@ function logAttempt(
 }
 
 
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
+const DOCX_MAGIC = [0x50, 0x4b, 0x03, 0x04]; // "PK\x03\x04"
+const MAX_PDF_PAGES = 50;
+
+function hasMagic(head: Uint8Array, magic: number[]): boolean {
+  return magic.every((byte, i) => head[i] === byte);
+}
+
 export async function extractTextFromUpload(
   file: File,
 ): Promise<{ text: string; name: string }> {
@@ -641,18 +647,41 @@ export async function extractTextFromUpload(
   const mime = (file.type || "").toLowerCase();
 
   if (lower.endsWith(".docx")) {
+    const head = new Uint8Array(await file.slice(0, DOCX_MAGIC.length).arrayBuffer());
+    if (!hasMagic(head, DOCX_MAGIC)) {
+      throw new Error(
+        "Fajl nije pravi Word dokument (.docx). Sačuvaj ga iz Worda/LibreOfficea kao .docx i pokušaj ponovo.",
+      );
+    }
     const buffer = Buffer.from(await file.arrayBuffer());
     const result = await mammoth.extractRawText({ buffer });
     return { text: result.value, name };
   }
 
   if (lower.endsWith(".txt") || lower.endsWith(".md")) {
+    const head = new Uint8Array(await file.slice(0, 65_536).arrayBuffer());
+    if (head.includes(0)) {
+      throw new Error(
+        "Fajl nije običan tekst. Sačuvaj ga kao .txt ili zalijepi tekst.",
+      );
+    }
     return { text: await file.text(), name };
   }
 
   if (lower.endsWith(".pdf") || mime === "application/pdf") {
+    const head = new Uint8Array(await file.slice(0, PDF_MAGIC.length).arrayBuffer());
+    if (!hasMagic(head, PDF_MAGIC)) {
+      throw new Error(
+        "Fajl nije pravi PDF. Ubaci PDF s tekstom, Word dokument ili zalijepi tekst.",
+      );
+    }
     const data = await file.arrayBuffer();
     const pdf = await getDocumentProxy(new Uint8Array(data));
+    if (pdf.numPages > MAX_PDF_PAGES) {
+      throw new Error(
+        `PDF ima više od ${MAX_PDF_PAGES} stranica. Ubaci kraći izvadak ili zalijepi tekst.`,
+      );
+    }
     let joined = await extractPdfTextByCoordinates(pdf).catch(() => "");
     if (joined.trim().length < 20) {
       // Rezerva: standardna ekstrakcija ako koordinatni prostup ne uspije.
@@ -740,16 +769,33 @@ async function extractPdfTextByCoordinates(
 
       let text = "";
       for (const item of ordered) {
+        // Item koji (nakon vodećih razmaka) počinje combining markom lijepi se
+        // direktno — vodeći razmaci se skidaju, nikad razmak prije marka.
+        const startsWithMark = /^\s*\p{M}/u.test(item.str);
+        const piece = startsWithMark ? item.str.replace(/^\s+/, "") : item.str;
         const needsSpace =
           text.length > 0 &&
+          !startsWithMark &&
           !/\s$/.test(text) &&
-          !/^\s/.test(item.str) &&
-          !/^[\p{M}\p{P}[{(|]$/u.test(item.str.charAt(0)) &&
+          !/^\s/.test(piece) &&
+          !/^[\p{P}[{(|]/u.test(piece) &&
           !/[\p{M}]$/u.test(text.slice(-1));
-        text += `${needsSpace ? " " : ""}${item.str}`;
+        text += `${needsSpace ? " " : ""}${piece}`;
       }
-      const trimmed = text.replace(/^\s+/, "").trimEnd();
+      // Razmak neposredno prije combining marka nikad ne pripada tekstu.
+      const trimmed = text
+        .replace(/^\s+/, "")
+        .replace(/[ \t]+(?=\p{M})/gu, "")
+        .trimEnd();
       if (!trimmed) continue;
+
+      // Red koji se sastoji samo od dijakritičkih znakova pripada prethodnom
+      // redu — zalijepi ga bez razmaka i bez novog reda.
+      if (/^\p{M}+$/u.test(trimmed) && renderedLines.length > 0) {
+        renderedLines[renderedLines.length - 1] += trimmed;
+        prevY = lineYOf(line);
+        continue;
+      }
 
       const y = lineYOf(line);
       if (prevY !== null && prevY - y > 26) renderedLines.push("");
@@ -783,9 +829,10 @@ export async function generateQuizFromText(
   try {
     content = await callDeepSeek(sourceName, source);
   } catch (error) {
+    console.error("AI uvoz: DeepSeek poziv nije uspio", error);
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "AI uvoz nije uspio.",
+      error: "AI uvoz nije uspio. Pokušaj ponovo.",
     };
   }
 

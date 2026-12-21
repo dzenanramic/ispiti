@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { answers, attempts, questions, sessions } from "@/db/schema";
 import { jsonError } from "@/lib/attempts";
-import { earnedPoints } from "@/lib/grading";
+import { earnedPoints, isFullyCorrect } from "@/lib/grading";
 import { countBlanks } from "@/lib/parse-questions";
 
 const bodySchema = z.object({
@@ -106,14 +106,10 @@ export async function POST(
   }
 
   // `earnedPoints` vraća dijelove za povezivanje i više praznina; ovdje nas
-  // zanima samo je li pitanje u cjelini tačno. Tačan broj bodova upisuje se
-  // pri predaji (`finalizeAttempt`).
+  // zanima samo je li pitanje u cjelini tačno (sve praznine/parovi). Tačan
+  // broj bodova upisuje se pri predaji (`finalizeAttempt`).
   const earned = earnedPoints(question, parsed.data.value);
-  const isFull =
-    question.type === "matching"
-      ? (question.pairs ?? []).length
-      : 1;
-  const isCorrect = earned >= isFull;
+  const isCorrect = isFullyCorrect(question, parsed.data.value);
 
   await db
     .insert(answers)

@@ -252,9 +252,32 @@ export function StudentApp({ code }: { code: string }) {
   const phaseRef = useRef<Phase>("loading");
   const leftRef = useRef(false);
   const autoSubmitTriedRef = useRef<string | null>(null);
+  const [confirmSubmit, setConfirmSubmit] = useState<number[] | null>(null);
+  const [closingConfirm, setClosingConfirm] = useState(false);
+  const confirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
+  const announcedLowRef = useRef(false);
+  const announcedZeroRef = useRef(false);
+  const [timeAnnouncement, setTimeAnnouncement] = useState("");
+  const [announcedPhase, setAnnouncedPhase] = useState(phase);
+  if (phase !== announcedPhase) {
+    setAnnouncedPhase(phase);
+    if (phase !== "active") {
+      setTimeAnnouncement("");
+    }
+  }
 
   useEffect(() => {
     phaseRef.current = phase;
+    if (phase !== "active") {
+      announcedLowRef.current = false;
+      announcedZeroRef.current = false;
+      if (confirmResolverRef.current) {
+        confirmResolverRef.current(false);
+        confirmResolverRef.current = null;
+        setConfirmSubmit(null);
+        setClosingConfirm(false);
+      }
+    }
   }, [phase]);
 
   const questions = attempt?.questions ?? [];
@@ -273,11 +296,28 @@ export function StudentApp({ code }: { code: string }) {
     return value.length >= blanks && value.slice(0, blanks).every((i) => i >= 0);
   };
   const answeredCount = questions.filter(isAnswered).length;
+  const isAnsweredRef = useRef(isAnswered);
+  useEffect(() => {
+    isAnsweredRef.current = isAnswered;
+  });
 
   const remainingMs = deadline
     ? Math.max(0, deadline - (now + clockOffset))
     : null;
   const remainingSeconds = remainingMs !== null ? Math.ceil(remainingMs / 1000) : null;
+
+  // Jednokratne glasovne najave preostalog vremena (skriveni live region).
+  useEffect(() => {
+    if (phase !== "active" || remainingSeconds === null) return;
+    if (remainingSeconds <= 60 && !announcedLowRef.current) {
+      announcedLowRef.current = true;
+      setTimeAnnouncement("Preostalo je 60 sekundi.");
+    }
+    if (remainingSeconds <= 0 && !announcedZeroRef.current) {
+      announcedZeroRef.current = true;
+      setTimeAnnouncement("Vrijeme je isteklo. Test se predaje.");
+    }
+  }, [phase, remainingSeconds]);
 
   const retrySaves = useCallback(
     async (tokenOverride?: string | null) => {
@@ -481,15 +521,25 @@ export function StudentApp({ code }: { code: string }) {
   useEffect(() => {
     if (!deviceToken) return;
 
-    if (phase === "pick") {
-      const timer = window.setInterval(() => void refreshJoin(), 3000);
-      return () => window.clearInterval(timer);
-    }
+    const refresh =
+      phase === "pick"
+        ? () => void refreshJoin()
+        : (phase === "lobby" || phase === "active") && attemptToken
+          ? () => void loadAttempt(attemptToken)
+          : null;
+    if (!refresh) return;
 
-    if ((phase === "lobby" || phase === "active") && attemptToken) {
-      const timer = window.setInterval(() => void loadAttempt(attemptToken), 3000);
-      return () => window.clearInterval(timer);
-    }
+    const timer = window.setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 3000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [phase, deviceToken, attemptToken, refreshJoin, loadAttempt]);
 
   // Sat za tajmer.
@@ -644,13 +694,15 @@ export function StudentApp({ code }: { code: string }) {
       }
 
       if (!auto) {
-        const unanswered = questions.length - answeredCount;
-        if (unanswered > 0) {
-          // Native confirm ne smije biti protumačen kao napuštanje testa.
+        const unansweredIndexes = questions
+          .map((question, index) => index)
+          .filter((index) => !isAnsweredRef.current(questions[index]));
+        if (unansweredIndexes.length > 0) {
           submittingRef.current = true;
-          const confirmed = window.confirm(
-            `Imaš ${unanswered} neodgovorenih pitanja. Predati test ipak?`,
-          );
+          const confirmed = await new Promise<boolean>((resolve) => {
+            confirmResolverRef.current = resolve;
+            setConfirmSubmit(unansweredIndexes.map((index) => index + 1));
+          });
           if (!confirmed) {
             submittingRef.current = false;
             return false;
@@ -839,6 +891,27 @@ export function StudentApp({ code }: { code: string }) {
     }, 160);
   }
 
+  function settleConfirm(confirmed: boolean) {
+    if (closingConfirm) return;
+    setClosingConfirm(true);
+    window.setTimeout(() => {
+      confirmResolverRef.current?.(confirmed);
+      confirmResolverRef.current = null;
+      setConfirmSubmit(null);
+      setClosingConfirm(false);
+    }, 160);
+  }
+
+  useEffect(() => {
+    if (!confirmSubmit) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") settleConfirm(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirmSubmit]);
+
   return (
     <div className="flex min-h-dvh flex-col bg-paper">
       <header className="border-b border-rule bg-lift">
@@ -967,7 +1040,7 @@ export function StudentApp({ code }: { code: string }) {
             ) : null}
 
             {error ? (
-              <div className="mt-4 flex items-start gap-2 rounded-sm bg-pencil-wash px-3 py-2 text-xs text-pencil">
+              <div role="alert" className="mt-4 flex items-start gap-2 rounded-sm bg-pencil-wash px-3 py-2 text-xs text-pencil">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 {error}
               </div>
@@ -981,6 +1054,7 @@ export function StudentApp({ code }: { code: string }) {
                   onChange={(event) => setQuery(event.target.value)}
                   className="input pl-9"
                   placeholder="Traži ime…"
+                  aria-label="Pretraži učenike"
                   autoComplete="off"
                 />
               </div>
@@ -1070,7 +1144,7 @@ export function StudentApp({ code }: { code: string }) {
               automatski predaje.
             </p>
             {error ? (
-              <p className="mt-3 text-[0.72rem] text-pencil">{error}</p>
+              <p role="alert" className="mt-3 text-[0.72rem] text-pencil">{error}</p>
             ) : null}
           </div>
         ) : null}
@@ -1103,7 +1177,14 @@ export function StudentApp({ code }: { code: string }) {
                     : "—"}
                 </div>
               </div>
-              <div className="mx-auto mt-2 h-1 w-full max-w-lg overflow-hidden rounded-none bg-rule">
+              <div
+                role="progressbar"
+                aria-label="Odgovoreno"
+                aria-valuemin={0}
+                aria-valuemax={questions.length}
+                aria-valuenow={answeredCount}
+                className="mx-auto mt-2 h-1 w-full max-w-lg overflow-hidden rounded-none bg-rule"
+              >
                 <div
                   className="h-full rounded-none bg-forest transition-all duration-300 ease-in-out"
                   style={{
@@ -1111,11 +1192,14 @@ export function StudentApp({ code }: { code: string }) {
                   }}
                 />
               </div>
+              <span role="status" className="sr-only">
+                {timeAnnouncement}
+              </span>
             </div>
 
             <div className="mx-auto w-full max-w-lg flex-1 px-4 py-4">
               {error ? (
-                <div className="mb-3 flex items-start gap-2 rounded-sm bg-pencil-wash px-3 py-2 text-xs text-pencil">
+                <div role="alert" className="mb-3 flex items-start gap-2 rounded-sm bg-pencil-wash px-3 py-2 text-xs text-pencil">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   {error}
                 </div>
@@ -1303,6 +1387,8 @@ export function StudentApp({ code }: { code: string }) {
               <div className="mt-4 flex items-center justify-between gap-2 text-[0.72rem]">
                 <span
                   key={saveState}
+                  role={saveState === "error" ? "alert" : undefined}
+                  aria-live={saveState === "error" ? undefined : "polite"}
                   className={clsx(
                     "inline-flex items-center gap-1.5",
                     saveState === "saved" ? "pulse-once text-forest" : "text-muted",
@@ -1420,6 +1506,53 @@ export function StudentApp({ code }: { code: string }) {
               >
                 {claiming ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 To sam ja
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {confirmSubmit ? (
+        <div
+          className={clsx(
+            "fixed inset-0 z-50 flex items-end justify-center bg-ink/50 p-4 sm:items-center",
+            closingConfirm ? "backdrop-out" : "backdrop-in",
+          )}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) settleConfirm(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-submit-title"
+            className={clsx(
+              "surface w-full max-w-sm p-5",
+              closingConfirm ? "dialog-out" : "dialog-in",
+            )}
+          >
+            <p id="confirm-submit-title" className="text-lg font-semibold">
+              Predati test?
+            </p>
+            <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+              {confirmSubmit.length === 1
+                ? `Imaš jedno neodgovoreno pitanje (broj ${confirmSubmit[0]}). Predati test ipak?`
+                : `Imaš ${confirmSubmit.length} neodgovorenih pitanja (brojevi ${confirmSubmit.join(", ")}). Predati test ipak?`}
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => settleConfirm(false)}
+                className="btn btn-secondary"
+              >
+                Nazad na test
+              </button>
+              <button
+                type="button"
+                onClick={() => settleConfirm(true)}
+                className="btn btn-primary"
+              >
+                Predaj ipak
               </button>
             </div>
           </div>

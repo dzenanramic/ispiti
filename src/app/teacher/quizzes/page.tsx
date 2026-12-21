@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { desc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { Copy, Pencil, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { classes, questions, quizzes, sessions } from "@/db/schema";
 import { archiveQuizAction, duplicateQuizAction, restoreQuizAction } from "@/app/actions/quizzes";
@@ -12,6 +13,14 @@ import { formatDate, questionWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
 
 export const metadata = { title: "Kvizovi" };
+
+async function archiveQuizWithGuard(id: string) {
+  "use server";
+  const result = await archiveQuizAction(id);
+  if (!result.ok) {
+    redirect(`/teacher/quizzes?error=${encodeURIComponent(result.error)}`);
+  }
+}
 
 export default async function QuizzesPage({
   searchParams,
@@ -161,7 +170,7 @@ export default async function QuizzesPage({
                   )}
 
                   <ConfirmSubmit
-                    action={archiveQuizAction.bind(null, quiz.id)}
+                    action={() => archiveQuizWithGuard(quiz.id)}
                     message={`Arhivirati kviz „${quiz.title}"? Neće se više prikazivati pri otvaranju testa.`}
                     className="btn btn-ghost !min-h-8 !p-1.5 text-muted hover:text-pencil"
                     title="Arhiviraj kviz"

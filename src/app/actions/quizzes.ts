@@ -162,7 +162,8 @@ function cleanQuestions(input: QuizSaveInput["questions"]): {
         options,
         correct: [...raw.correct],
         pairs: [],
-        points: 1,
+        // Jedan bod po praznini, pa se sabira sa ostalim pitanjima.
+        points: raw.correct.length,
       });
       continue;
     }
@@ -395,14 +396,32 @@ export async function duplicateQuizAction(quizId: string): Promise<void> {
   redirect(`/teacher/quizzes/${newId}`);
 }
 
-export async function archiveQuizAction(quizId: string): Promise<void> {
+export async function archiveQuizAction(
+  quizId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const user = await requireUser();
   const [quiz] = await db.select().from(quizzes).where(eq(quizzes.id, quizId)).limit(1);
-  if (!quiz) return;
-  if (user.role !== "admin" && quiz.teacherId !== user.id) return;
+  if (!quiz) return { ok: false, error: "Kviz nije pronađen." };
+  if (user.role !== "admin" && quiz.teacherId !== user.id) {
+    return { ok: false, error: "Nemaš pristup ovom kvizu." };
+  }
+
+  const [open] = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(eq(sessions.quizId, quizId), inArray(sessions.status, ["lobby", "active"])))
+    .limit(1);
+
+  if (open) {
+    return {
+      ok: false,
+      error: "Kviz ima otvorenu sjednicu. Zatvori je prije arhiviranja.",
+    };
+  }
 
   await db.update(quizzes).set({ archived: true }).where(eq(quizzes.id, quizId));
   revalidatePath("/teacher/quizzes");
+  return { ok: true };
 }
 
 export async function restoreQuizAction(quizId: string): Promise<void> {

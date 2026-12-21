@@ -14,13 +14,13 @@ export function ChangePasswordForm() {
   return (
     <form action={formAction} className="space-y-4">
       {state.error ? (
-        <div className="flex items-start gap-2 rounded-sm bg-pencil-wash px-3.5 py-2.5 text-sm text-pencil">
+        <div role="alert" className="flex items-start gap-2 rounded-sm bg-pencil-wash px-3.5 py-2.5 text-sm text-pencil">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           {state.error}
         </div>
       ) : null}
       {state.success ? (
-        <div className="flex items-start gap-2 pulse-once rounded-sm bg-forest-wash px-3.5 py-2.5 text-sm text-forest-deep">
+        <div role="status" className="flex items-start gap-2 pulse-once rounded-sm bg-forest-wash px-3.5 py-2.5 text-sm text-forest-deep">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           {state.success}
         </div>

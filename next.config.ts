@@ -30,6 +30,10 @@ const nextConfig: NextConfig = {
           },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           {
+            // object-src 'none' je strožije od 'self' (aplikaciji ne trebaju
+            // nikakvi plugin/objekt embedi). script-src namjerno nije dodat:
+            // Next.js ubacuje inline bootstrapping skripte, pa bi bez
+            // provjerenog nonce pristupa lomio hidrataciju.
             key: "Content-Security-Policy",
             value:
               "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { db } from "@/db";
 import { classes, sessions, students, teachers } from "@/db/schema";
-import { PageHeader, StatRow } from "@/components/ui";
+import { EmptyState, PageHeader, StatRow } from "@/components/ui";
 import { classWord, formatDate, initials, testWord } from "@/lib/format";
 import { requireAdmin } from "@/lib/guard";
 import { CreateTeacherForm } from "./CreateTeacherForm";
@@ -80,6 +80,9 @@ export default async function AdminPage() {
               Nastavnici se ne registruju sami — dodaje ih administrator.
             </p>
           </div>
+          {teacherRows.length === 0 ? (
+            <EmptyState title="Još nema naloga." />
+          ) : (
           <ul className="divide-y divide-rule-soft">
             {teacherRows.map((teacher) => {
               const classCount = classRows.filter(
@@ -108,7 +111,7 @@ export default async function AdminPage() {
                       {teacher.role === "admin" ? "Administrator" : "Nastavnik"}
                     </span>
                     {teacher.role !== "admin" ? (
-                      <p className="mt-1 text-[10px] text-muted">
+                      <p className="mt-1 text-xs text-muted">
                         {classCount} {classWord(classCount)}
                       </p>
                     ) : null}
@@ -117,6 +120,7 @@ export default async function AdminPage() {
               );
             })}
           </ul>
+          )}
         </section>
 
         <section className="surface p-5">
@@ -136,7 +140,7 @@ export default async function AdminPage() {
           </p>
         </div>
         {classRows.length === 0 ? (
-          <p className="py-4 text-sm text-muted">Još nema odjeljenja.</p>
+          <EmptyState title="Još nema odjeljenja." />
         ) : (
           <ul className="divide-y divide-rule-soft">
             {classRows.map((cls) => (
