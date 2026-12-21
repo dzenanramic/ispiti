@@ -29,6 +29,9 @@ const BLANK_RE = /_{2,}/;
  */
 export function normalizeArabicLigatures(text: string): string {
   return text
+    // Ligatura ﷺ iz Word PDF-ova ponekad stigne razložena i obrnuta po znakovima.
+    .replace(/ملسو\s+هيلع\s+هللا\s+ىلص/g, "صلى الله عليه وسلم")
+    .replace(/(^|[\s(:»"„])هللا(?=[\s).,;:»"”]|$)/g, "$1الله")
     .replace(/ﷺ/g, "صلى الله عليه وسلم")
     .replace(/ﷲ/g, "الله")
     .replace(/[﴿]/g, "(")

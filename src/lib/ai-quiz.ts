@@ -653,8 +653,12 @@ export async function extractTextFromUpload(
   if (lower.endsWith(".pdf") || mime === "application/pdf") {
     const data = await file.arrayBuffer();
     const pdf = await getDocumentProxy(new Uint8Array(data));
-    const { text } = await extractText(pdf, { mergePages: true });
-    const joined = Array.isArray(text) ? text.join("\n") : text;
+    let joined = await extractPdfTextByCoordinates(pdf).catch(() => "");
+    if (joined.trim().length < 20) {
+      // Rezerva: standardna ekstrakcija ako koordinatni prostup ne uspije.
+      const { text } = await extractText(pdf, { mergePages: true });
+      joined = Array.isArray(text) ? text.join("\n") : text;
+    }
     if (joined.trim().length < 20) {
       throw new Error(
         "PDF nema ugrađen tekst (vjerovatno je skeniran). Ubaci PDF s tekstom, Word dokument ili zalijepi tekst.",
@@ -666,6 +670,99 @@ export async function extractTextFromUpload(
   throw new Error(
     "Podržan je Word dokument (.docx), .txt, .md i PDF s tekstom. Stariji .doc sačuvaj kao .docx.",
   );
+}
+
+type PdfTextItem = {
+  str: string;
+  dir: string;
+  width: number;
+  transform: number[];
+};
+
+const ARABIC_CHAR_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+/**
+ * Ekstrakcija teksta iz PDF-a svjesna koordinata. `extractText` slaže stavke
+ * redoslijedom iz toka sadržaja, što kod RTL (arapskog) teksta iz Wordovih
+ * PDF-ova izvrće rečenice. Ovdje stavke grupišemo po baznoj liniji (y), a
+ * unutar reda sortiramo prema dominantnom smjeru: RTL redovi se čitaju
+ * zdesna nalijevo (opadajući x), LTR redovi normalno (rastući x).
+ */
+async function extractPdfTextByCoordinates(
+  pdf: Awaited<ReturnType<typeof getDocumentProxy>>,
+): Promise<string> {
+  const pages: string[] = [];
+  for (let p = 1; p <= pdf.numPages; p += 1) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const items = content.items.filter(
+      (item): item is PdfTextItem & typeof item =>
+        "str" in item && typeof item.str === "string" && item.str.length > 0,
+    ) as PdfTextItem[];
+    if (items.length === 0) continue;
+
+    // Grupisanje po baznoj liniji: y u pdf.js raste odozdo, pa veći y = viši red.
+    const sorted = [...items].sort((a, b) => b.transform[5] - a.transform[5]);
+    const lines: PdfTextItem[][] = [];
+    let current: PdfTextItem[] = [];
+    let lineY = Number.NaN;
+    for (const item of sorted) {
+      const y = item.transform[5];
+      const tolerance = Math.max(2, Math.abs(item.transform[3] || 9) * 0.55);
+      if (current.length === 0 || Math.abs(y - lineY) <= tolerance) {
+        if (current.length === 0) lineY = y;
+        current.push(item);
+      } else {
+        lines.push(current);
+        current = [item];
+        lineY = y;
+      }
+    }
+    if (current.length > 0) lines.push(current);
+
+    const renderedLines: string[] = [];
+    let prevY: number | null = null;
+    for (const line of lines) {
+      const arabicChars = line
+        .map((item) => item.str)
+        .join("")
+        .split("")
+        .filter((ch) => ARABIC_CHAR_RE.test(ch)).length;
+      const latinChars = line
+        .map((item) => item.str)
+        .join("")
+        .split("")
+        .filter((ch) => /[A-Za-z]/.test(ch)).length;
+      const rtl = arabicChars > latinChars;
+      const ordered = [...line].sort((a, b) =>
+        rtl ? b.transform[4] - a.transform[4] : a.transform[4] - b.transform[4],
+      );
+
+      let text = "";
+      for (const item of ordered) {
+        const needsSpace =
+          text.length > 0 &&
+          !/\s$/.test(text) &&
+          !/^\s/.test(item.str) &&
+          !/^[\p{M}\p{P}[{(|]$/u.test(item.str.charAt(0)) &&
+          !/[\p{M}]$/u.test(text.slice(-1));
+        text += `${needsSpace ? " " : ""}${item.str}`;
+      }
+      const trimmed = text.replace(/^\s+/, "").trimEnd();
+      if (!trimmed) continue;
+
+      const y = lineYOf(line);
+      if (prevY !== null && prevY - y > 26) renderedLines.push("");
+      renderedLines.push(trimmed);
+      prevY = y;
+    }
+    pages.push(renderedLines.join("\n"));
+  }
+  return pages.filter(Boolean).join("\n\n");
+}
+
+function lineYOf(line: PdfTextItem[]): number {
+  return line.reduce((max, item) => Math.max(max, item.transform[5]), -Infinity);
 }
 
 export async function generateQuizFromText(
