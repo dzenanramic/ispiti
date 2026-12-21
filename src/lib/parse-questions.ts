@@ -20,8 +20,23 @@ const BLANK_RE = /_{2,}/;
  * `ـ` opetovana 3+, `[___]`) pretvara u standardnu `_____` da brojanje i
  * dijeljenje rade isto kao za podcrtana polja.
  */
-export function normalizeBlankMarkers(text: string): string {
+/**
+ * Prezentacijske arapske ligature iz Word dokumenata (`ﷺ`, `ﷲ`, ornate
+ * zagrade `﴿﴾`) razlaže u obične znakove. Ligatura `ﷺ` (U+FDFA) je izvan
+ * opsega `[\u0600-\u06FF]` koji se koristi za prepoznavanje arapskog teksta,
+ * pa se bez ovoga ponekad tretira kao latinični tekst i bidi-algoritam je
+ * smjesti na pogrešno mjesto u rečenici, a neki fontovi je uopće nemaju.
+ */
+export function normalizeArabicLigatures(text: string): string {
   return text
+    .replace(/ﷺ/g, "صلى الله عليه وسلم")
+    .replace(/ﷲ/g, "الله")
+    .replace(/[﴿]/g, "(")
+    .replace(/[﴾]/g, ")");
+}
+
+export function normalizeBlankMarkers(text: string): string {
+  return normalizeArabicLigatures(text)
     .replace(/\[\s*(?:_{2,}|[ـ]{3,}|[…]{1,}|[.]{3,})\s*\]/g, "_____")
     // Obrnuti RTL redoslijed iz PDF ekstrakcije (unpdf): `(1)_____`, `1_____)`,
     // `(2_____` — oznaka je ispred praznine, a zagrade razdvojene viđenim

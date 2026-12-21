@@ -5,7 +5,7 @@ import { clsx } from "clsx";
 import { isRtlText, textDirection } from "@/lib/format";
 import { countBlanks, splitBlankSegments } from "@/lib/parse-questions";
 
-const ARABIC_RE = /[\u0600-\u06FF]/;
+const ARABIC_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 // Oznaka praznine „(1)" odmah uz prazninu. Držimo je uz dugme, a ne kao
 // zaseban tekst — u RTL rečenici bi se inače odvojila od svoje praznine.
 const LABEL_RE = /^(\s*)\((\d{1,2})\)\s*/;

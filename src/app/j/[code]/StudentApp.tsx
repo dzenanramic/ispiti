@@ -91,7 +91,7 @@ type AttemptResponse = {
 type AnswerValue = boolean | number | number[];
 type SubmitReason = "student" | "time" | "left";
 
-const ARABIC_RE = /[\u0600-\u06FF]/;
+const ARABIC_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
 function isArabic(text: string): boolean {
   return ARABIC_RE.test(text);
