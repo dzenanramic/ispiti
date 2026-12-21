@@ -23,6 +23,12 @@ const BLANK_RE = /_{2,}/;
 export function normalizeBlankMarkers(text: string): string {
   return text
     .replace(/\[\s*(?:_{2,}|[ـ]{3,}|[…]{1,}|[.]{3,})\s*\]/g, "_____")
+    // Obrnuti RTL redoslijed iz PDF ekstrakcije (unpdf): `(1)_____`, `1_____)`,
+    // `(2_____` — oznaka je ispred praznine, a zagrade razdvojene viđenim
+    // znakovima. Vraćamo u standardni oblik `_____ (1)` koji ostatak koda očekuje.
+    .replace(/\(\s*(\d{1,2})\s*\)\s*(_{2,})/g, "_____ ($1)")
+    .replace(/\(\s*(\d{1,2})\s*(_{2,})\s*\)?/g, "_____ ($1)")
+    .replace(/(?<![\d(])(\d{1,2})\s*(_{2,})\s*\)/g, "_____ ($1)")
     .replace(/[ـ]{3,}/g, "_____")
     .replace(/…+/g, "_____")
     .replace(/\.{3,}/g, "_____");

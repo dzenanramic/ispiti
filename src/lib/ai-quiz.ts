@@ -232,7 +232,21 @@ function cleanQuestions(
       const finalPrompt = ensureBlanksForLabels(prompt);
       const blanks = countBlanks(finalPrompt);
       const answersRaw = Array.isArray(raw.correct) ? raw.correct : [raw.correct];
-      if (blanks < 2 || answersRaw.length !== blanks) continue;
+      if (blanks < 2) continue;
+      if (answersRaw.length !== blanks) {
+        // Broj odgovora ne prati broj praznina (često kod uvezenih PDF-ova s
+        // arapskim tekstom, gdje ekstrakcija izvrće redoslijed) — ne odbacuj
+        // zadatak, nego ga uvedi praznog da ga nastavnik popuni.
+        inferredAnswers += 1;
+        cleaned.push({
+          type: "cloze_multi",
+          prompt: finalPrompt,
+          options,
+          correct: Array.from({ length: blanks }, () => -1),
+        });
+        seen.add(key);
+        continue;
+      }
 
       const answers: number[] = [];
       let complete = true;
@@ -261,7 +275,18 @@ function cleanQuestions(
         seen.add(key);
         continue;
       }
-      if (new Set(answers).size !== answers.length) continue;
+      if (new Set(answers).size !== answers.length) {
+        // Isti indeks za dvije praznine — sumnjiv odgovor, uvedi za pregled.
+        inferredAnswers += 1;
+        cleaned.push({
+          type: "cloze_multi",
+          prompt: finalPrompt,
+          options,
+          correct: Array.from({ length: blanks }, () => -1),
+        });
+        seen.add(key);
+        continue;
+      }
 
       if (raw.needsReview) inferredAnswers += 1;
       cleaned.push({
@@ -328,7 +353,12 @@ PRAVILA:
   (tashkeel) i mjesta praznina prenesi doslovno i u izvornom redoslijedu.
   Praznine iz izvora (_____ , ..., …, [___]) uvijek piši kao _____ — nikad ih
   ne izostavljaj, ne popunjavaj unaprijed pravom riječju i ne prevodi arapski
-  tekst oko njih. Svaka praznina iz dokumenta mora ostati jedna praznina.
+  tekst oko njih. Svaka praznina iz dokumenta mora ostati jedna praznina. Ako
+  PDF ekstrakcija izvrće redoslijed oko praznine (npr. „1_____)" ili „(2_____"),
+  napiši je standardno: _____ (n).
+- Ako zadatak dopunjavanja NEMA banku riječi u dokumentu, sam predloži banku
+  (tačne riječi + nekoliko netačnih) i stavi needsReview: true — ne preskači
+  takav zadatak.
 - Tipovi: "tf" (tačno/netačno), "single" (jedan tačan odgovor), "cloze" (dopuna ponuđenom riječju), "cloze_multi" (hadis ili tekst sa više praznina), "matching" (povezivanje parova).
 - Za "single" i "cloze" daj 3 do 4 opcije. Za "cloze" tekst mora sadržavati prazninu napisanu kao _____.
 - "correct" je za "tf" boolean, a za "single" i "cloze" indeks tačne opcije počevši od 0.
