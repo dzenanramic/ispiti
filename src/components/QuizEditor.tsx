@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -20,10 +20,27 @@ import { clsx } from "clsx";
 import { saveQuizAction } from "@/app/actions/quizzes";
 import { startQuizSessionAction } from "@/app/actions/sessions";
 import { generateQuizFromFileAction } from "@/app/actions/ai-import";
-import { parseQuestions, countBlanks, renumberBlankLabels, normalizeArabicForMatch } from "@/lib/parse-questions";
+import { parseQuestions, countBlanks, renumberBlankLabels, duplicateTextKey } from "@/lib/parse-questions";
+import {
+  MAX_BLANKS,
+  MAX_OPTION_CHARS,
+  MAX_OPTIONS,
+  MAX_PAIR_CHARS,
+  MAX_PAIRS,
+  MAX_PROMPT_CHARS,
+  MAX_QUESTIONS,
+  MAX_UPLOAD_FILES,
+  MAX_UPLOAD_TOTAL_BYTES,
+  optionLetter,
+} from "@/lib/quiz-limits";
 import type { QuestionInput, QuestionType } from "@/lib/types";
+import type { AiQuizMeta } from "@/lib/ai-quiz";
 
-type EditorQuestion = QuestionInput & { key: string };
+type EditorQuestion = QuestionInput & {
+  key: string;
+  /** Praznine koje je nastavnik sam izabrao (samo za `cloze_multi` uz AI prijedlog). */
+  pickedBlanks?: number[];
+};
 
 type ClassOption = { id: string; name: string };
 
@@ -43,8 +60,6 @@ const TYPE_LABELS: Record<QuestionType, string> = {
   cloze_multi: "Hadis / tekst — više praznina",
   matching: "Povezivanje parova",
 };
-
-const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
 // Primjer koji stoji u samom polju: pokazuje sva tri tipa pitanja.
 export const IMPORT_EXAMPLE = `1. Koji su osnovni dijelovi hadisa?
@@ -123,7 +138,149 @@ function blankQuestion(type: QuestionType = "single"): EditorQuestion {
 }
 
 function withCorrect(q: EditorQuestion, correct: number): EditorQuestion {
-  return { ...q, correct };
+  // Nastavnik je sam izabrao odgovor, pa AI oznaka više ne važi.
+  return { ...q, correct, needsReview: false };
+}
+
+/** Odgovor nije određen (-1 ili indeks van opcija), pa se ne može potvrditi. */
+function isUnresolved(q: EditorQuestion): boolean {
+  if (q.type === "matching") return false;
+  if (q.type === "tf") return typeof q.correct !== "boolean";
+
+  const valid = (value: unknown) =>
+    typeof value === "number" && value >= 0 && value < q.options.length;
+
+  if (q.type === "cloze_multi") {
+    const answers = Array.isArray(q.correct) ? q.correct : [];
+    const blanks = countBlanks(q.prompt);
+    return (
+      blanks === 0 ||
+      !Array.from({ length: blanks }, (_, i) => answers[i]).every(valid)
+    );
+  }
+
+  return !valid(q.correct);
+}
+
+/** Greška za jedno pitanje ili null ako se može sačuvati. */
+function questionError(question: EditorQuestion, index: number): string | null {
+  const label = `Pitanje ${index + 1}`;
+  if (!question.prompt.trim()) return `${label}: tekst je obavezan.`;
+
+  // Dopuni bez praznine se pri čuvanju dodaje " _____".
+  const promptLength =
+    question.prompt.trim().length +
+    (question.type === "cloze" && !/_{2,}/.test(question.prompt) ? 6 : 0);
+  if (promptLength > MAX_PROMPT_CHARS) {
+    return `${label}: tekst pitanja je predug (najviše ${MAX_PROMPT_CHARS} znakova).`;
+  }
+
+  if (question.type === "tf") {
+    if (typeof question.correct !== "boolean") {
+      return `${label}: izaberi Tačno ili Netačno.`;
+    }
+    return null;
+  }
+
+  if (question.type === "matching") {
+    const pairs = (question.pairs ?? []).map((pair) => ({
+      left: pair.left.trim(),
+      right: pair.right.trim(),
+    }));
+    if (pairs.length < 2) {
+      return `${label}: povezivanje traži najmanje dva para.`;
+    }
+    if (pairs.length > MAX_PAIRS) {
+      return `${label}: najviše ${MAX_PAIRS} parova za povezivanje.`;
+    }
+    if (pairs.some((pair) => !pair.left || !pair.right)) {
+      return `${label}: popuni obje strane svakog para.`;
+    }
+    if (
+      pairs.some(
+        (pair) => pair.left.length > MAX_PAIR_CHARS || pair.right.length > MAX_PAIR_CHARS,
+      )
+    ) {
+      return `${label}: stavka u paru je preduga (najviše ${MAX_PAIR_CHARS} znakova).`;
+    }
+    const lefts = new Set(pairs.map((pair) => duplicateTextKey(pair.left)));
+    if (lefts.size !== pairs.length) {
+      return `${label}: dvije stavke s lijeve strane su iste.`;
+    }
+    const rights = new Set(pairs.map((pair) => duplicateTextKey(pair.right)));
+    if (rights.size !== pairs.length) {
+      return `${label}: dvije stavke s desne strane su iste.`;
+    }
+    return null;
+  }
+
+  const options = question.options.map((option) => option.trim());
+  if (options.length < 2) {
+    return `${label}: potrebne su najmanje dvije opcije.`;
+  }
+  if (options.length > MAX_OPTIONS) {
+    return `${label}: najviše ${MAX_OPTIONS} opcija.`;
+  }
+  if (options.some((option) => !option)) {
+    return `${label}: popuni sve opcije ili obriši praznu.`;
+  }
+  if (options.some((option) => option.length > MAX_OPTION_CHARS)) {
+    return `${label}: opcija je preduga (najviše ${MAX_OPTION_CHARS} znakova).`;
+  }
+
+  if (question.type === "cloze_multi") {
+    const blanks = countBlanks(question.prompt);
+    if (blanks < 2) {
+      return `${label}: tekst treba najmanje dvije praznine (_____).`;
+    }
+    if (blanks > MAX_BLANKS) {
+      return `${label}: najviše ${MAX_BLANKS} praznina.`;
+    }
+    const answers = Array.isArray(question.correct) ? question.correct : [];
+    if (answers.length !== blanks) {
+      return `${label}: ima ${blanks} praznina, a ${answers.length} odgovora.`;
+    }
+    for (let blankIndex = 0; blankIndex < blanks; blankIndex += 1) {
+      const answer = answers[blankIndex];
+      if (typeof answer !== "number" || answer < 0 || answer >= options.length) {
+        return `${label}: za prazninu ${blankIndex + 1} izaberi riječ.`;
+      }
+    }
+    if (answers.length !== new Set(answers).size) {
+      return `${label}: ista riječ je tačna za dvije praznine.`;
+    }
+    return null;
+  }
+
+  if (
+    typeof question.correct !== "number" ||
+    question.correct < 0 ||
+    question.correct >= options.length
+  ) {
+    return `${label}: označi tačan odgovor.`;
+  }
+
+  return null;
+}
+
+function uploadTooBig(files: File[]): string | null {
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  if (total <= MAX_UPLOAD_TOTAL_BYTES) return null;
+  const toMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1).replace(".", ",");
+  return `Izabrani fajlovi imaju ukupno ${toMb(total)} MB, a dozvoljeno je najviše ${toMb(MAX_UPLOAD_TOTAL_BYTES)} MB. Ukloni neki fajl ili zalijepi tekst.`;
+}
+
+function questionDomId(key: string): string {
+  return `question-${key}`;
+}
+
+/** Skroluje do pitanja i prebacuje fokus na njegovu karticu. */
+function scrollToQuestion(key: string) {
+  requestAnimationFrame(() => {
+    const card = document.getElementById(questionDomId(key));
+    card?.scrollIntoView({ behavior: "smooth", block: "start" });
+    card?.focus({ preventScroll: true });
+  });
 }
 
 export function QuizEditor({
@@ -167,11 +324,22 @@ export function QuizEditor({
   const [aiFiles, setAiFiles] = useState<File[]>([]);
   const [aiText, setAiText] = useState("");
   const [aiError, setAiError] = useState<string | null>(null);
-  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiNotice, setAiNotice] = useState<{
+    text: string;
+    hadReview: boolean;
+  } | null>(null);
+  const [skippedTasks, setSkippedTasks] = useState<AiQuizMeta["skippedTasks"]>([]);
+  /** Pitanje na koje se odnosi trenutna greška. */
+  const [errorKey, setErrorKey] = useState<string | null>(null);
+  const reviewCursor = useRef<string | null>(null);
   const [aiPending, startAi] = useTransition();
   const aiFileRef = useRef<HTMLInputElement>(null);
 
   function updateQuestion(index: number, next: EditorQuestion) {
+    if (next.key === errorKey) {
+      setError(null);
+      setErrorKey(null);
+    }
     setQuestions((current) =>
       current.map((question, i) => (i === index ? next : question)),
     );
@@ -179,12 +347,14 @@ export function QuizEditor({
 
   function changeType(index: number, type: QuestionType) {
     const question = questions[index];
+    // Nepotvrđeno AI pitanje ne smije promjenom tipa tiho dobiti zadani odgovor
+    // („Tačno" ili A): odgovor postaje neodređen (-1), a oznaka ostaje.
     if (type === "tf") {
       updateQuestion(index, {
         ...question,
         type,
         options: [],
-        correct: true,
+        correct: question.needsReview ? -1 : true,
         pairs: [],
       });
       return;
@@ -217,13 +387,16 @@ export function QuizEditor({
         ? Array.from({ length: countBlanks(question.prompt) }, () => -1)
         : typeof question.correct === "number"
           ? question.correct
-          : 0;
+          : Array.isArray(question.correct) || question.needsReview
+            ? -1
+            : 0;
     updateQuestion(index, {
       ...question,
       type,
       options,
       correct,
       pairs: [],
+      pickedBlanks: [],
     });
   }
 
@@ -250,7 +423,7 @@ export function QuizEditor({
 
   function addOption(qIndex: number) {
     const question = questions[qIndex];
-    if (question.options.length >= 12) return;
+    if (question.options.length >= MAX_OPTIONS) return;
     updateQuestion(qIndex, {
       ...question,
       options: [...question.options, ""],
@@ -273,22 +446,27 @@ export function QuizEditor({
       return;
     }
 
-    const current = typeof question.correct === "number" ? question.correct : 0;
+    const current = typeof question.correct === "number" ? question.correct : -1;
     let correct = current;
-    if (oIndex === current) correct = 0;
+    // Obrisan tačan odgovor: nastavnik mora ponovo izabrati.
+    if (oIndex === current) correct = -1;
     else if (oIndex < current) correct = current - 1;
     updateQuestion(qIndex, { ...question, options, correct });
   }
 
   /** Uskladi broj odgovora sa brojem praznina u tekstu, bez gubljenja unosa. */
-  function syncBlankAnswers(qIndex: number, prompt: string): void {    const question = questions[qIndex];
+  function syncBlankAnswers(qIndex: number, prompt: string): void {
+    const question = questions[qIndex];
     const length = countBlanks(prompt);
     const current = Array.isArray(question.correct) ? question.correct : [];
     const correct = Array.from(
       { length },
       (_, index) => current[index] ?? -1,
     );
-    updateQuestion(qIndex, { ...question, prompt, correct });
+    // Ako se broj praznina promijeni, ranije izabrane se više ne poklapaju.
+    const pickedBlanks =
+      length === countBlanks(question.prompt) ? question.pickedBlanks : [];
+    updateQuestion(qIndex, { ...question, prompt, correct, pickedBlanks });
   }
 
   function setBlankAnswer(qIndex: number, blankIndex: number, optionIndex: number) {
@@ -299,7 +477,22 @@ export function QuizEditor({
     const duplicate = current.indexOf(optionIndex);
     if (duplicate !== -1 && duplicate !== blankIndex) current[duplicate] = -1;
     current[blankIndex] = optionIndex;
-    updateQuestion(qIndex, { ...question, correct: current });
+
+    // AI oznaka nestaje tek kad je nastavnik sam popunio svaku prazninu.
+    const picked = new Set(question.pickedBlanks);
+    if (optionIndex >= 0) picked.add(blankIndex);
+    else picked.delete(blankIndex);
+    const allPicked = Array.from(
+      { length: countBlanks(question.prompt) },
+      (_, i) => picked.has(i) && current[i] >= 0,
+    ).every(Boolean);
+
+    updateQuestion(qIndex, {
+      ...question,
+      correct: current,
+      pickedBlanks: [...picked],
+      needsReview: question.needsReview && !allPicked,
+    });
   }
 
   function setPair(qIndex: number, pairIndex: number, side: "left" | "right", value: string) {
@@ -313,7 +506,7 @@ export function QuizEditor({
   function addPair(qIndex: number) {
     const question = questions[qIndex];
     const pairs = question.pairs ?? [];
-    if (pairs.length >= 8) return;
+    if (pairs.length >= MAX_PAIRS) return;
     updateQuestion(qIndex, {
       ...question,
       pairs: [...pairs, { left: "", right: "" }],
@@ -336,8 +529,29 @@ export function QuizEditor({
     updateQuestion(qIndex, { ...question, pairs });
   }
 
+  /** Pitanja koja ostaju kad se uvezena dodaju na postojeća. */
+  function meaningfulQuestions(current: EditorQuestion[]): EditorQuestion[] {
+    // Početno prazno pitanje ne treba ostati uz uvezena.
+    return current.filter(
+      (question) =>
+        question.prompt.trim() ||
+        (question.type !== "tf" && question.options.some((option) => option.trim())),
+    );
+  }
+
   function applyImport(mode: "append" | "replace") {
     const result = parseQuestions(importText);
+
+    const kept = mode === "replace" ? 0 : meaningfulQuestions(questions).length;
+    if (kept + result.questions.length > MAX_QUESTIONS) {
+      setImportErrors([
+        ...result.errors,
+        `Kviz može imati najviše ${MAX_QUESTIONS} pitanja, a ovim uvozom bi ih bilo ${kept + result.questions.length}. Skrati tekst i pokušaj ponovo.`,
+      ]);
+      setImportedCount(null);
+      return;
+    }
+
     setImportErrors(result.errors);
     setImportedCount(result.questions.length);
 
@@ -348,112 +562,61 @@ export function QuizEditor({
       key: makeKey(),
     }));
 
-    setQuestions((current) => {
-      if (mode === "replace") return imported;
-      // Početno prazno pitanje ne treba ostati uz uvezena.
-      const meaningful = current.filter(
-        (question) =>
-          question.prompt.trim() ||
-          (question.type !== "tf" && question.options.some((option) => option.trim())),
-      );
-      return [...meaningful, ...imported];
-    });
+    if (mode === "replace") setAiNotice(null);
+    setQuestions((current) =>
+      mode === "replace" ? imported : [...meaningfulQuestions(current), ...imported],
+    );
     setImportText("");
     if (result.errors.length === 0) setImportOpen(false);
   }
 
-  function validate(): string | null {
-    if (!classId) return "Izaberi razred kojem pripada kviz.";
-    if (title.trim().length < 3) return "Naziv kviza mora imati najmanje 3 znaka.";
-    if (questions.length === 0) return "Dodaj najmanje jedno pitanje.";
+  function validate(): { message: string; key?: string } | null {
+    if (!classId) return { message: "Izaberi razred kojem pripada kviz." };
+    if (title.trim().length < 3) {
+      return { message: "Naziv kviza mora imati najmanje 3 znaka." };
+    }
+    if (questions.length === 0) return { message: "Dodaj najmanje jedno pitanje." };
+    if (questions.length > MAX_QUESTIONS) {
+      return { message: `Kviz može imati najviše ${MAX_QUESTIONS} pitanja.` };
+    }
 
     for (let index = 0; index < questions.length; index += 1) {
       const question = questions[index];
-      if (!question.prompt.trim()) return `Pitanje ${index + 1}: tekst je obavezan.`;
-
-      if (question.type === "tf") {
-        if (typeof question.correct !== "boolean") {
-          return `Pitanje ${index + 1}: izaberi Tačno ili Netačno.`;
-        }
-        continue;
-      }
-
-      if (question.type === "matching") {
-        const pairs = (question.pairs ?? []).map((pair) => ({
-          left: pair.left.trim(),
-          right: pair.right.trim(),
-        }));
-        if (pairs.length < 2) {
-          return `Pitanje ${index + 1}: povezivanje traži najmanje dva para.`;
-        }
-        if (pairs.some((pair) => !pair.left || !pair.right)) {
-          return `Pitanje ${index + 1}: popuni obje strane svakog para.`;
-        }
-        const lefts = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.left)));
-        if (lefts.size !== pairs.length) {
-          return `Pitanje ${index + 1}: dvije stavke s lijeve strane su iste.`;
-        }
-        const rights = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.right)));
-        if (rights.size !== pairs.length) {
-          return `Pitanje ${index + 1}: dvije stavke s desne strane su iste.`;
-        }
-        continue;
-      }
-
-      const options = question.options.map((option) => option.trim());
-      if (options.length < 2) {
-        return `Pitanje ${index + 1}: potrebne su najmanje dvije opcije.`;
-      }
-      if (options.some((option) => !option)) {
-        return `Pitanje ${index + 1}: popuni sve opcije ili obriši praznu.`;
-      }
-
-      if (question.type === "cloze_multi") {
-        const blanks = countBlanks(question.prompt);
-        if (blanks < 2) {
-          return `Pitanje ${index + 1}: tekst treba najmanje dvije praznine (_____).`;
-        }
-        const answers = Array.isArray(question.correct) ? question.correct : [];
-        if (answers.length !== blanks) {
-          return `Pitanje ${index + 1}: ima ${blanks} praznina, a ${answers.length} odgovora.`;
-        }
-        for (let blankIndex = 0; blankIndex < blanks; blankIndex += 1) {
-          const answer = answers[blankIndex];
-          if (
-            typeof answer !== "number" ||
-            answer < 0 ||
-            answer >= options.length
-          ) {
-            return `Pitanje ${index + 1}: za prazninu ${blankIndex + 1} izaberi riječ.`;
-          }
-        }
-        const duplicate = answers.length !== new Set(answers).size;
-        if (duplicate) {
-          return `Pitanje ${index + 1}: ista riječ je tačna za dvije praznine.`;
-        }
-        continue;
-      }
-
-      if (
-        typeof question.correct !== "number" ||
-        question.correct < 0 ||
-        question.correct >= options.length
-      ) {
-        return `Pitanje ${index + 1}: označi tačan odgovor.`;
-      }
+      const message =
+        questionError(question, index) ??
+        (question.needsReview
+          ? `Pitanje ${index + 1}: potvrdi AI odgovor ili ga promijeni.`
+          : null);
+      if (message) return { message, key: question.key };
     }
 
     return null;
   }
 
+  function showError(message: string, key?: string) {
+    setError(message);
+    setErrorKey(key ?? null);
+    setPendingIntent(null);
+    if (key) scrollToQuestion(key);
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function goToNextReview() {
+    const start = questions.findIndex((q) => q.key === reviewCursor.current);
+    const ordered = [...questions.slice(start + 1), ...questions.slice(0, start + 1)];
+    const next = ordered.find((q) => q.needsReview);
+    if (!next) return;
+    reviewCursor.current = next.key;
+    scrollToQuestion(next.key);
+  }
+
   function save(intent: "save" | "start") {
     setError(null);
+    setErrorKey(null);
     setPendingIntent(intent);
     const validation = validate();
     if (validation) {
-      setError(validation);
-      setPendingIntent(null);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      showError(validation.message, validation.key);
       return;
     }
 
@@ -508,9 +671,8 @@ export function QuizEditor({
     startSaving(async () => {
       const result = await saveQuizAction(payload);
       if (!result.ok) {
-        setError(result.error);
-        setPendingIntent(null);
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        const number = /^Pitanje (\d+):/.exec(result.error)?.[1];
+        showError(result.error, number ? questions[Number(number) - 1]?.key : undefined);
         return;
       }
 
@@ -536,9 +698,20 @@ export function QuizEditor({
     });
   }
 
+  function addAiFiles(selected: File[]) {
+    const room = Math.max(0, MAX_UPLOAD_FILES - aiFiles.length);
+    const next = [...aiFiles, ...selected.slice(0, room)];
+    const dropped = selected.slice(room);
+    setAiFiles(next);
+    setAiError(
+      dropped.length > 0
+        ? `Možeš odjednom ubaciti najviše ${MAX_UPLOAD_FILES} fajlova. Nisu dodani: ${dropped.map((file) => file.name).join(", ")}.`
+        : uploadTooBig(next),
+    );
+  }
+
   function runAiImport() {
     setAiError(null);
-    setAiNotice(null);
 
     const formData = new FormData();
     aiFiles.forEach((file) => formData.append("file", file));
@@ -546,6 +719,12 @@ export function QuizEditor({
 
     if (aiFiles.length === 0 && !aiText.trim()) {
       setAiError("Ubaci dokument ili PDF, ili zalijepi tekst pitanja.");
+      return;
+    }
+
+    const sizeError = uploadTooBig(aiFiles);
+    if (sizeError) {
+      setAiError(sizeError);
       return;
     }
 
@@ -561,7 +740,17 @@ export function QuizEditor({
     }
 
     startAi(async () => {
-      const result = await generateQuizFromFileAction(formData);
+      let result: Awaited<ReturnType<typeof generateQuizFromFileAction>>;
+      try {
+        result = await generateQuizFromFileAction(formData);
+      } catch (cause) {
+        // Preusmjeravanje (npr. istekla prijava) mora proći dalje.
+        unstable_rethrow(cause);
+        setAiError(
+          "Slanje nije uspjelo. Provjeri internet vezu i pokušaj ponovo. Unos u editoru je sačuvan.",
+        );
+        return;
+      }
       if (!result.ok) {
         setAiError(result.error);
         return;
@@ -576,7 +765,10 @@ export function QuizEditor({
         })),
       );
       setError(null);
+      setErrorKey(null);
       setImportOpen(false);
+      reviewCursor.current = null;
+      setSkippedTasks(result.meta.skippedTasks);
 
       const parts = [
         `AI je pripremio ${result.draft.questions.length} ${pluralBs(
@@ -586,23 +778,18 @@ export function QuizEditor({
           "pitanja",
         )} iz „${result.meta.sourceName}“.`,
       ];
-      if (result.meta.inferredAnswers > 0) {
-        parts.push(
-          `${result.meta.inferredAnswers} ${pluralBs(
-            result.meta.inferredAnswers,
-            "odgovor",
-            "odgovora",
-            "odgovora",
-          )} je AI predložio — provjeri ${result.meta.inferredAnswers === 1 ? "ga" : "ih"} prije čuvanja.`,
-        );
-      }
       if (result.meta.truncated) {
         parts.push("Dokument je skraćen na prvih 60.000 znakova.");
       }
-      setAiNotice(parts.join(" "));
+      setAiNotice({
+        text: parts.join(" "),
+        hadReview: result.draft.questions.some((question) => question.needsReview),
+      });
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
   }
+
+  const reviewCount = questions.filter((question) => question.needsReview).length;
 
   const totalPoints = questions.reduce((sum, question) => {
     if (question.type === "matching") return sum + (question.pairs?.length ?? 0);
@@ -695,14 +882,19 @@ export function QuizEditor({
           <div>
             <h2 className="section-title">Ubaci test — AI pripremi pitanja</h2>
             <p className="mt-0.5 max-w-[62ch] text-xs leading-relaxed text-muted">
-              Ubaci Word dokument, PDF ili zalijepi tekst. AI predlaže do 30
-              pitanja i tačne odgovore. Ti ih pregledaš prije čuvanja.
+              Za arapski najbolje rezultate daju Word dokument (.docx) ili
+              zalijepljen tekst, jer je arapski iz PDF-a često oštećen. AI
+              predlaže do {MAX_QUESTIONS} pitanja i tačne odgovore, a ti ih
+              pregledaš prije čuvanja.
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              Verzija s odgovorima (ključ) daje bolje rezultate.
             </p>
           </div>
 
           <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
             <div>
-              <span className="label">Dokument ili PDF</span>
+              <span className="label">Word dokument (preporučeno) ili PDF</span>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -718,12 +910,14 @@ export function QuizEditor({
                   multiple
                   accept=".docx,.txt,.md,.pdf"
                   className="sr-only"
-                  onChange={(event) =>
-                    setAiFiles((current) => [
-                      ...current,
-                      ...(event.target.files ? Array.from(event.target.files) : []),
-                    ].slice(0, 10))
-                  }
+                  onChange={(event) => {
+                    const selected = event.target.files
+                      ? Array.from(event.target.files)
+                      : [];
+                    // Da se isti fajl može ponovo izabrati nakon uklanjanja.
+                    event.target.value = "";
+                    addAiFiles(selected);
+                  }}
                 />
                 <span className="min-w-0 max-w-[16rem] truncate font-sans text-xs text-muted">
                   {aiFiles.length > 0
@@ -735,6 +929,7 @@ export function QuizEditor({
                     type="button"
                     onClick={() => {
                       setAiFiles([]);
+                      setAiError(null);
                       if (aiFileRef.current) aiFileRef.current.value = "";
                     }}
                     className="link"
@@ -754,9 +949,10 @@ export function QuizEditor({
                       <button
                         type="button"
                         aria-label={`Ukloni ${file.name}`}
-                        onClick={() =>
-                          setAiFiles((current) => current.filter((_, j) => j !== i))
-                        }
+                        onClick={() => {
+                          setAiFiles((current) => current.filter((_, j) => j !== i));
+                          setAiError(null);
+                        }}
                         className="link"
                       >
                         ×
@@ -775,8 +971,9 @@ export function QuizEditor({
                 id="ai-text"
                 value={aiText}
                 onChange={(event) => setAiText(event.target.value)}
-                rows={3}
-                className="textarea min-h-[4.5rem] text-xs"
+                rows={8}
+                dir="auto"
+                className="textarea min-h-[10rem] text-xs"
                 placeholder="Zalijepi pitanja ili tekst lekcije…"
               />
             </div>
@@ -823,8 +1020,54 @@ export function QuizEditor({
 
       {aiNotice ? (
         <div className="pulse-once mb-4 rounded-sm bg-forest-wash px-4 py-2.5 text-sm leading-relaxed text-forest-deep">
-          {aiNotice}
+          <p>{aiNotice.text}</p>
+          {aiNotice.hadReview ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <p role="status">
+                {reviewCount > 0
+                  ? `Za provjeru je ostalo: ${reviewCount}.`
+                  : "Svi AI prijedlozi su potvrđeni."}
+              </p>
+              {reviewCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={goToNextReview}
+                  className="btn btn-secondary !min-h-8 !py-1 text-xs"
+                >
+                  Sljedeće pitanje za provjeru
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
+      ) : null}
+
+      {skippedTasks.length > 0 ? (
+        <section
+          aria-labelledby="skipped-tasks-title"
+          className="mb-4 rounded-sm bg-pencil-wash px-4 py-2.5 text-sm leading-relaxed text-pencil"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <h2 id="skipped-tasks-title" className="text-sm font-semibold">
+              Zadaci koji nisu uvezeni
+            </h2>
+            <button
+              type="button"
+              onClick={() => setSkippedTasks([])}
+              className="btn btn-ghost !min-h-8 !p-1"
+              aria-label="Zatvori spisak zadataka koji nisu uvezeni"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <ul className="mt-1 space-y-1">
+            {skippedTasks.map((item, i) => (
+              <li key={i} className="break-words">
+                <bdi className="font-semibold">{item.task}</bdi>: {item.reason}
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
 
       {initial?.locked ? (
@@ -840,7 +1083,11 @@ export function QuizEditor({
       {error ? (
         <div
           role="alert"
-          className="mb-4 flex items-start gap-2 rounded-sm bg-pencil-wash px-3.5 py-2.5 text-sm text-pencil"
+          className={clsx(
+            "mb-4 flex items-start gap-2 rounded-sm bg-pencil-wash px-3.5 py-2.5 text-sm text-pencil",
+            // Ostaje vidljivo i kad se skroluje do pitanja.
+            errorKey && "sticky top-16 z-10 lg:top-3",
+          )}
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
@@ -1036,7 +1283,14 @@ export function QuizEditor({
 
       <div className="space-y-5">
         {questions.map((question, index) => (
-          <div key={question.key} className="surface p-4 sm:p-5">
+          <div
+            key={question.key}
+            id={questionDomId(question.key)}
+            role="group"
+            aria-label={`Pitanje ${index + 1}`}
+            tabIndex={-1}
+            className="surface scroll-mt-36 p-4 sm:p-5 lg:scroll-mt-24"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="w-7 font-data text-sm font-semibold text-muted">
                 {index + 1}
@@ -1087,6 +1341,33 @@ export function QuizEditor({
                 </button>
               </div>
             </div>
+
+            {question.needsReview ? (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-sm bg-pencil-wash px-3 py-2 text-xs font-semibold text-pencil">
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {isUnresolved(question)
+                    ? "AI nije odredio odgovor. Izaberi tačan odgovor."
+                    : "AI prijedlog, provjeri odgovor."}
+                </span>
+                {isUnresolved(question) ? null : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateQuestion(index, { ...question, needsReview: false });
+                      // Dugme nestaje, pa fokus ostaje na kartici.
+                      document.getElementById(questionDomId(question.key))?.focus({
+                        preventScroll: true,
+                      });
+                    }}
+                    className="btn btn-secondary !min-h-8 !py-1 text-xs"
+                    aria-label={`Odgovor je tačan, pitanje ${index + 1}`}
+                  >
+                    Odgovor je tačan
+                  </button>
+                )}
+              </div>
+            ) : null}
 
             <textarea
               aria-label={`Tekst pitanja ${index + 1}`}
@@ -1149,8 +1430,13 @@ export function QuizEditor({
                     key={String(value)}
                     type="button"
                     onClick={() =>
-                      updateQuestion(index, { ...question, correct: value })
+                      updateQuestion(index, {
+                        ...question,
+                        correct: value,
+                        needsReview: false,
+                      })
                     }
+                    aria-pressed={question.correct === value}
                     className={clsx(
                       "flex-1 rounded-sm border px-4 py-2.5 text-sm font-semibold transition-colors",
                       question.correct === value
@@ -1234,7 +1520,7 @@ export function QuizEditor({
                     </div>
                   ))}
                 </div>
-                {(question.pairs ?? []).length < 8 ? (
+                {(question.pairs ?? []).length < MAX_PAIRS ? (
                   <button
                     type="button"
                     onClick={() => addPair(index)}
@@ -1279,12 +1565,12 @@ export function QuizEditor({
                           aria-label={
                             question.type === "cloze_multi"
                               ? `Tačne riječi se biraju dolje, po prazninama, pitanje ${index + 1}`
-                              : `Označi ${LETTERS[optionIndex]} kao tačan odgovor, pitanje ${index + 1}`
+                              : `Označi ${optionLetter(optionIndex)} kao tačan odgovor, pitanje ${index + 1}`
                           }
                           aria-pressed={selected}
                           tabIndex={question.type === "cloze_multi" ? -1 : 0}
                         >
-                          {selected ? "•" : LETTERS[optionIndex]}
+                          {selected ? "•" : optionLetter(optionIndex)}
                         </button>
                         <input
                           value={option}
@@ -1296,7 +1582,7 @@ export function QuizEditor({
                           placeholder={
                             question.type === "cloze"
                               ? `Riječ ${optionIndex + 1}`
-                              : `Opcija ${LETTERS[optionIndex]}`
+                              : `Opcija ${optionLetter(optionIndex)}`
                           }
                         />
                         <button
@@ -1304,7 +1590,7 @@ export function QuizEditor({
                           onClick={() => removeOption(index, optionIndex)}
                           disabled={question.options.length <= 2}
                           className="btn btn-ghost !min-h-8 !p-1.5 hover:text-pencil"
-                          aria-label={`Obriši opciju ${LETTERS[optionIndex]}, pitanje ${index + 1}`}
+                          aria-label={`Obriši opciju ${optionLetter(optionIndex)}, pitanje ${index + 1}`}
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -1312,7 +1598,7 @@ export function QuizEditor({
                     );
                   })}
                 </div>
-                {question.options.length < 12 ? (
+                {question.options.length < MAX_OPTIONS ? (
                   <button
                     type="button"
                     onClick={() => addOption(index)}
@@ -1375,7 +1661,7 @@ export function QuizEditor({
                                         usedElsewhere.includes(optionIndex)
                                       }
                                     >
-                                      {option.trim() || `Opcija ${LETTERS[optionIndex]}`}
+                                      {option.trim() || `Opcija ${optionLetter(optionIndex)}`}
                                     </option>
                                   ))}
                                 </select>
@@ -1397,10 +1683,13 @@ export function QuizEditor({
         <button
           type="button"
           onClick={() => setQuestions((current) => [...current, blankQuestion("single")])}
+          disabled={questions.length >= MAX_QUESTIONS}
           className="btn btn-secondary w-full sm:w-auto"
         >
           <Plus className="h-4 w-4" />
-          Dodaj pitanje
+          {questions.length >= MAX_QUESTIONS
+            ? `Najviše ${MAX_QUESTIONS} pitanja`
+            : "Dodaj pitanje"}
         </button>
         {initial?.locked ? (
           <form action={startQuizSessionAction}>

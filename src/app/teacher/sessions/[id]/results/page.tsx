@@ -18,13 +18,16 @@ import { GRADE_SCALE_LABEL, effectiveGrade, autoGrade } from "@/lib/grade-scale"
 import { Banner, PageHeader, StatRow } from "@/components/ui";
 import { formatDateTime, percent, pointWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
+import { MAX_OPTIONS } from "@/lib/quiz-limits";
 import type { QuestionPair } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Rezultati" };
 
-const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
+const LETTERS = Array.from({ length: MAX_OPTIONS }, (_, i) =>
+  String.fromCharCode(65 + i),
+);
 
 function answerLabel(
   question: { type: string; options: string[]; pairs?: QuestionPair[] },

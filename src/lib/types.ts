@@ -21,6 +21,12 @@ export type QuestionInput = {
   correct: CorrectValue;
   /** Samo za `matching`; kod ostalih tipova prazan niz. */
   pairs?: QuestionPair[];
+  /**
+   * AI je pogodio odgovor pa ga nastavnik mora potvrditi prije čuvanja.
+   * Postoji samo u editoru; ne upisuje se u bazu. Nerazriješen odgovor je -1
+   * (i za `tf`), odnosno -1 po praznini za `cloze_multi`.
+   */
+  needsReview?: boolean;
 };
 
 export type SessionStatus = "lobby" | "active" | "closed";

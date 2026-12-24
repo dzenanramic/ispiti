@@ -6,13 +6,15 @@ import { answers, attempts, questions, sessions } from "@/db/schema";
 import { jsonError } from "@/lib/attempts";
 import { earnedPoints, isFullyCorrect } from "@/lib/grading";
 import { countBlanks } from "@/lib/parse-questions";
+import { MAX_BLANKS, MAX_PAIRS } from "@/lib/quiz-limits";
 
 const bodySchema = z.object({
   questionId: z.string().uuid(),
   value: z.union([
     z.boolean(),
     z.number().int(),
-    z.array(z.number().int().min(-1)).max(12),
+    // Praznine ili parovi, zavisno od tipa pitanja.
+    z.array(z.number().int().min(-1)).max(Math.max(MAX_BLANKS, MAX_PAIRS)),
   ]),
 });
 

@@ -1,3 +1,4 @@
+import { MAX_OPTIONS, MAX_PAIRS } from "./quiz-limits";
 import type { QuestionInput, QuestionPair } from "./types";
 
 export type ParseResult = {
@@ -53,6 +54,14 @@ export function normalizeArabicForMatch(input: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
+}
+
+/**
+ * Ključ za provjeru duplikata: razmaci i velika slova se zanemaruju, ali
+ * harakati NE, jer su الْكِتَابُ i الْكِتَابَ u pitanju iz i'raba različiti odgovori.
+ */
+export function duplicateTextKey(input: string): string {
+  return input.normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("bs");
 }
 
 export function normalizeBlankMarkers(text: string): string {
@@ -246,12 +255,12 @@ export function parseQuestions(input: string): ParseResult {
         errors.push(`${label}: povezivanje traži najmanje dva para.`);
         return;
       }
-      if (pairs.length > 8) {
-        errors.push(`${label}: najviše osam parova za povezivanje.`);
+      if (pairs.length > MAX_PAIRS) {
+        errors.push(`${label}: najviše ${MAX_PAIRS} parova za povezivanje.`);
         return;
       }
-      const lefts = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.left)));
-      const rights = pairs.map((pair) => normalizeArabicForMatch(pair.right));
+      const lefts = new Set(pairs.map((pair) => duplicateTextKey(pair.left)));
+      const rights = pairs.map((pair) => duplicateTextKey(pair.right));
       if (lefts.size !== pairs.length) {
         errors.push(`${label}: dvije stavke s lijeve strane su iste.`);
         return;
@@ -282,8 +291,8 @@ export function parseQuestions(input: string): ParseResult {
         errors.push(`${label}: potrebne su najmanje dvije ponuđene riječi.`);
         return;
       }
-      if (bank.length > 12) {
-        errors.push(`${label}: najviše dvanaest ponuđenih riječi.`);
+      if (bank.length > MAX_OPTIONS) {
+        errors.push(`${label}: najviše ${MAX_OPTIONS} ponuđenih riječi.`);
         return;
       }
 
@@ -353,8 +362,8 @@ export function parseQuestions(input: string): ParseResult {
     }
 
     if (options.length >= 2) {
-      if (options.length > 12) {
-        errors.push(`${label}: najviše dvanaest opcija.`);
+      if (options.length > MAX_OPTIONS) {
+        errors.push(`${label}: najviše ${MAX_OPTIONS} opcija.`);
         return;
       }
       const correct = optionIndex(resolvedAnswer, options);

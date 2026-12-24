@@ -31,7 +31,7 @@ Bodovi iz svih testova se sabiraju u pregledu uspjeha odjeljenja. Ocjena se pred
 
 - Prijava nastavnika emailom i lozinkom; uloga nastavnik i administrator.
 - Odjeljenja sa spiskom učenika (unos lijepljenjem, deaktivacija bez brisanja historije).
-- Kvizovi: 1–20 pitanja; tipovi:
+- Kvizovi: 1–30 pitanja (do 12 opcija, 8 parova ili 12 praznina po pitanju; tekst pitanja do 2000 znakova, opcija do 200, strana para do 300); tipovi:
   - tačno / netačno (1 bod),
   - jedan tačan odgovor (1 bod),
   - dopuna iz ponuđenih riječi (word bank — učenik tapne riječ, ne kuca; 1 bod).
@@ -42,7 +42,13 @@ Bodovi iz svih testova se sabiraju u pregledu uspjeha odjeljenja. Ocjena se pred
     desna kolona je izmiješana; **1 bod po tačno spojenom paru**, pa pitanje sa
     6 parova nosi 6 bodova).
 - Uvoz pitanja iz teksta po šablonu (vidi ispod).
-- AI uvoz: nastavnik ubaci `.docx`, `.txt` ili zalijepi tekst, a AI predloži 5 pitanja (do 10 ako ih dokument ima više) i tačne odgovore. Predlog se uvijek otvara u editoru — nastavnik ga pregleda i tek onda čuva.
+- AI uvoz: nastavnik ubaci `.docx`, `.txt` ili zalijepi tekst, a AI predloži
+  pitanja po zadacima iz dokumenta (najviše 30) i tačne odgovore; ako dokument
+  ima ključ nastavnika, koristi njega. Pogođeni ili neriješeni odgovori su
+  označeni za provjeru, a zadaci koji se ne mogu automatski ocijeniti (esej,
+  komentar, nabrajanje, redanje) navode se kao preskočeni. Ponuđene opcije se
+  izmiješaju. Predlog se uvijek otvara u editoru — nastavnik ga pregleda i tek
+  onda čuva.
 - Kviz pripada jednom razredu; pokreće se samo u njemu. Za drugo odjeljenje duplikuj kviz i izmijeni pitanja.
 - „Sačuvaj i otvori test" odmah pravi lobby sesiju; ako razred već ima otvoren test, nudi se nastavak umjesto drugog koda.
 - Sesija: QR + 6-znakovni kod, lobby, sinhronizovani tajmer (3/5/6/10 min), zaključavanje ulaza, produženje vremena, poništavanje pokušaja, ručni upis rezultata za odsutne.

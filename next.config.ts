@@ -7,6 +7,11 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   poweredByHeader: false,
   allowedDevOrigins: ["127.0.0.1"],
+  experimental: {
+    // AI uvoz šalje fajlove kroz Server Action (zadano ograničenje je 1 MB).
+    // Editor dozvoljava ukupno 3,5 MB, ostatak je za multipart zaglavlja.
+    serverActions: { bodySizeLimit: "4mb" },
+  },
   turbopack: {
     root: process.cwd(),
     rules: {
