@@ -99,7 +99,7 @@ export function getAttempt(token: string) {
   return callRoute(attemptRoute.GET, { token });
 }
 
-export function answer(token: string, questionId: string, value: AnswerValue) {
+export function answer(token: string, questionId: string, value: AnswerValue | string) {
   // `indices` kao i pravi klijent; kod povezivanja `value` su PRIKAZANI indeksi.
   const body = { questionId, value, indices: "displayed" };
   return callRoute(answerRoute.POST, { token }, { method: "POST", body });

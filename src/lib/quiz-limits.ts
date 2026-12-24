@@ -9,6 +9,11 @@ export const MAX_QUESTIONS = 50;
 export const MAX_OPTIONS = 12;
 export const MAX_PAIRS = 8;
 
+/** Najviše bodova za jedno pitanje. */
+export const MAX_POINTS = 100;
+/** Slobodan odgovor učenika i uzorni odgovor nastavnika. */
+export const MAX_TEXT_ANSWER_LENGTH = 3000;
+
 export const MAX_TITLE_LENGTH = 160;
 export const MAX_LESSON_LENGTH = 200;
 export const MAX_PROMPT_LENGTH = 2000;

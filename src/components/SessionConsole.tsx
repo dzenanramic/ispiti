@@ -42,6 +42,8 @@ type LiveAttempt = {
   leftAt: string | null;
   leaveCount: number;
   submitReason: string | null;
+  /** Pisani odgovori koji čekaju pregled. */
+  pendingText?: number;
 };
 
 type LiveStudent = {
@@ -78,11 +80,14 @@ export function SessionConsole({
   joinUrl,
   qrDataUrl,
   initial,
+  pendingText = 0,
 }: {
   sessionId: string;
   joinUrl: string;
   qrDataUrl: string;
   initial: LiveData;
+  /** Rezerva sa servera kad osvježeni podaci nemaju `pendingText`. */
+  pendingText?: number;
 }) {
   const [data, setData] = useState<LiveData>(initial);
   const [offset, setOffset] = useState(0);
@@ -138,6 +143,13 @@ export function SessionConsole({
   const submitted = students.filter(
     (student) => student.attempt?.status === "submitted",
   );
+
+  const liveHasPending = students.some(
+    (student) => student.attempt?.pendingText !== undefined,
+  );
+  const pendingReview = liveHasPending
+    ? students.reduce((total, student) => total + (student.attempt?.pendingText ?? 0), 0)
+    : pendingText;
 
   const endsAtMs = session.endsAt ? new Date(session.endsAt).getTime() : null;
   const remainingMs = endsAtMs
@@ -455,6 +467,18 @@ export function SessionConsole({
 
           {session.status === "closed" ? (
             <div className="mt-4">
+              {pendingReview > 0 ? (
+                <p className="mb-3 rounded-sm bg-ink-wash px-3 py-2 text-xs text-ink">
+                  Pisani odgovori čekaju pregled: {pendingReview}. Bodovi su do
+                  tada privremeni.{" "}
+                  <Link
+                    href={`/teacher/sessions/${session.id}/results#pregled`}
+                    className="link"
+                  >
+                    Pregledaj
+                  </Link>
+                </p>
+              ) : null}
               <Link
                 href={`/teacher/sessions/${session.id}/results`}
                 className="btn btn-primary w-full"

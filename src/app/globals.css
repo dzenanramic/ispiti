@@ -17,7 +17,8 @@
   --color-ink-wash: #e9ece6;
   --font-serif: var(--font-source-serif), "Iowan Old Style", "Palatino Linotype",
     Georgia, serif;
-  --font-sans: var(--font-arimo), ui-sans-serif, system-ui, sans-serif;
+  /* Arapska riječ usred bosanskog teksta uzima Noto, ne slučajni sistemski font. */
+  --font-sans: var(--font-arimo), var(--font-noto-arabic), ui-sans-serif, system-ui, sans-serif;
   --radius-xs: 2px;
   --radius-sm: 4px;
   --radius-md: 6px;

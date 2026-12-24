@@ -14,11 +14,13 @@ import {
 } from "@/db/schema";
 import { GradeSelect } from "@/components/GradeSelect";
 import { PrintButton } from "@/components/PrintButton";
+import { TextGrading } from "@/components/TextGrading";
 import { GRADE_SCALE_LABEL, effectiveGrade, autoGrade } from "@/lib/grade-scale";
 import { Banner, PageHeader, StatRow } from "@/components/ui";
 import { formatDateTime, percent, pointWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
 import { optionLetter } from "@/lib/quiz-limits";
+import { isTextPending, readTextAnswer } from "@/lib/text-answer";
 import type { QuestionPair } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -26,11 +28,24 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Rezultati" };
 
 function answerLabel(
-  question: { type: string; options: string[]; pairs?: QuestionPair[] },
+  question: {
+    type: string;
+    options: string[];
+    pairs?: QuestionPair[];
+    correct?: unknown;
+  },
   value: unknown,
 ): string {
   if (value === null || value === undefined) return "—";
   if (question.type === "tf") return value === true ? "T" : "N";
+  // Oznaka pisanog odgovora zavisi od bodova, pa se slaže u samoj ćeliji.
+  if (question.type === "text") return "–";
+  if (question.type === "ordering") {
+    if (!Array.isArray(value)) return "—";
+    const key = Array.isArray(question.correct) ? question.correct : [];
+    const placed = key.filter((option, index) => value[index] === option).length;
+    return `${placed}/${key.length}`;
+  }
   if (question.type === "matching") {
     if (!Array.isArray(value)) return "—";
     const pairs = question.pairs ?? [];
@@ -57,10 +72,31 @@ function correctValue(question: {
 }
 
 function answerTitle(
-  question: { type: string; options: string[]; pairs?: QuestionPair[] },
+  question: {
+    type: string;
+    options: string[];
+    pairs?: QuestionPair[];
+    correct?: unknown;
+  },
   value: unknown,
 ): string {
   if (value === null || value === undefined) return "Bez odgovora";
+  if (question.type === "text") {
+    const written =
+      typeof value === "string" ? value : (readTextAnswer(value)?.text ?? "");
+    return written.trim() === "" ? "Bez odgovora" : written;
+  }
+  if (question.type === "ordering") {
+    if (!Array.isArray(value)) return "Bez odgovora";
+    const key = Array.isArray(question.correct) ? question.correct : [];
+    return value
+      .map((option, index) => {
+        const item = question.options[Number(option)] ?? "prazno";
+        const mark = key[index] === option ? "✓" : "✗";
+        return `${index + 1}. ${mark} ${item}`;
+      })
+      .join("  ·  ");
+  }
   if (question.type === "tf") return value === true ? "Tačno" : "Netačno";
   if (question.type === "matching") {
     if (!Array.isArray(value)) return "Bez odgovora";
@@ -189,6 +225,43 @@ export default async function ResultsPage({
       ? submitted.reduce((total, attempt) => total + attempt.score, 0) / submitted.length
       : 0;
 
+  // Pisani odgovori se pregledaju i broje samo za predane pokušaje.
+  const textQuestions = questionRows.filter((question) => question.type === "text");
+  const textQuestionIds = new Set(textQuestions.map((question) => question.id));
+  const submittedIds = new Set(submitted.map((attempt) => attempt.id));
+  const pendingByAttempt = new Map<string, number>();
+  for (const row of answerRows) {
+    if (!textQuestionIds.has(row.questionId)) continue;
+    if (!submittedIds.has(row.attemptId) || !isTextPending(row.value)) continue;
+    pendingByAttempt.set(row.attemptId, (pendingByAttempt.get(row.attemptId) ?? 0) + 1);
+  }
+  const pendingTotal = [...pendingByAttempt.values()].reduce((a, b) => a + b, 0);
+
+  const gradingGroups = textQuestions.map((question) => ({
+    questionId: question.id,
+    number: questionRows.indexOf(question) + 1,
+    prompt: question.prompt,
+    model: typeof question.correct === "string" ? question.correct : "",
+    max: question.points,
+    answers: displayedStudents.flatMap((student) => {
+      const attempt = submitted.find((row) => row.studentId === student.id);
+      if (!attempt) return [];
+      const row = answerRows.find(
+        (item) => item.attemptId === attempt.id && item.questionId === question.id,
+      );
+      const written = readTextAnswer(row?.value);
+      if (!written || written.text.trim() === "") return [];
+      return [
+        {
+          attemptId: attempt.id,
+          studentName: student.name,
+          text: written.text,
+          points: written.points,
+        },
+      ];
+    }),
+  }));
+
   return (
     <>
       <Link
@@ -236,17 +309,28 @@ export default async function ResultsPage({
       <StatRow
         items={[
           { label: "Predalo", value: `${submitted.length}/${displayedStudents.length}` },
-          { label: "Prosjek", value: `${average.toFixed(1)}/${maxPoints}` },
+          {
+            label: "Prosjek",
+            value: `${average.toFixed(1)}/${maxPoints}`,
+            hint: pendingTotal > 0 ? `privremeno, čeka pregled: ${pendingTotal}` : undefined,
+          },
           { label: "Prosjek %", value: `${percent(average, maxPoints)}%` },
         ]}
       />
+
+      {textQuestions.length > 0 ? (
+        <TextGrading sessionId={session.id} groups={gradingGroups} />
+      ) : null}
 
       <div className="mt-8">
         <div className="mb-4">
           <h2 className="section-title">Matrica odgovora</h2>
           <p className="mt-1 text-xs text-muted">
-            Zeleno = tačno, crveno = netačno (uz slovo i bodove u koloni
-            desno). Klikni ili tapni slovo za pun odgovor.
+            Zeleno = svi bodovi za pitanje, crveno = netačno ili djelimično
+            tačno. Klikni ili tapni oznaku za pun odgovor i bodove.
+            {textQuestions.length > 0
+              ? " Siva oznaka „?“ je pisani odgovor koji čeka pregled; do tada su bodovi i ocjena privremeni, a ocjena nosi znak „?“."
+              : null}
           </p>
           <p className="mt-1 text-xs text-muted">
             Ocjena se predlaže automatski iz procenta ({GRADE_SCALE_LABEL}). Izbor pored ocjene je mijenja ručno; „Auto“ vraća prijedlog iz procenta. Zvjezdica (*) označava ručno promijenjenu ocjenu.
@@ -305,6 +389,11 @@ export default async function ResultsPage({
                       ) : studentAnswers.length === 0 && attempt.score > 0 ? (
                         <span className="text-[10px] font-normal text-muted">ručno upisano</span>
                       ) : null}
+                      {attempt && pendingByAttempt.has(attempt.id) ? (
+                        <span className="block text-[10px] font-semibold text-ink-soft">
+                          čeka pregled: {pendingByAttempt.get(attempt.id)}
+                        </span>
+                      ) : null}
                       {attempt && attempt.leaveCount > 0 ? (
                         <span
                           className="block text-[10px] font-normal text-pencil"
@@ -338,6 +427,30 @@ export default async function ResultsPage({
                         );
                       }
 
+                      const isText = question.type === "text";
+                      const written = isText ? readTextAnswer(answer.value) : null;
+                      const unfinished = isText && attempt?.status !== "submitted";
+                      const waiting = isText && (unfinished || isTextPending(answer.value));
+                      const fullMarks = isText
+                        ? answer.earnedPoints >= question.points
+                        : answer.isCorrect;
+                      const label = waiting
+                        ? unfinished
+                          ? "…"
+                          : "?"
+                        : isText
+                          ? `${answer.earnedPoints}/${question.points}`
+                          : answerLabel(question, answer.value);
+                      const state = waiting
+                        ? unfinished
+                          ? "test još nije predan"
+                          : "čeka pregled"
+                        : `${fullMarks ? "tačno" : answer.earnedPoints > 0 ? "djelimično tačno" : "netačno"}, ${answer.earnedPoints} od ${question.points} bodova`;
+                      const model =
+                        isText && typeof question.correct === "string"
+                          ? question.correct
+                          : "";
+
                       return (
                         <td
                           key={question.id}
@@ -345,33 +458,67 @@ export default async function ResultsPage({
                         >
                           <details>
                             <summary
-                              aria-label={`Pitanje ${questionIndex + 1}, ${answer.isCorrect ? "tačno" : "netačno"}, ${answer.earnedPoints} od ${question.points} bodova. Klikni ili tapni za pun odgovor.`}
+                              aria-label={`Pitanje ${questionIndex + 1}, ${state}. Klikni ili tapni za pun odgovor.`}
                               className={
-                                (answer.isCorrect
-                                  ? "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-forest-wash px-1.5 text-xs font-semibold text-forest-deep"
-                                  : "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-pencil-wash px-1.5 text-xs font-semibold text-pencil") +
+                                (waiting
+                                  ? "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-ink-wash px-1.5 text-xs font-semibold text-ink-soft"
+                                  : fullMarks
+                                    ? "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-forest-wash px-1.5 text-xs font-semibold text-forest-deep"
+                                    : "inline-flex h-7 min-w-7 items-center justify-center rounded-xs bg-pencil-wash px-1.5 text-xs font-semibold text-pencil") +
                                 " cursor-pointer select-none [&::-webkit-details-marker]:hidden"
                               }
                             >
-                              {answerLabel(question, answer.value)}
+                              {label}
                             </summary>
                             <div className="mx-auto mt-1.5 w-52 max-w-[13rem] rounded-xs border border-rule bg-paper p-2 text-left text-xs leading-relaxed break-words">
-                              <p>
-                                <span className="font-semibold text-ink">
-                                  Tvoj odgovor:
-                                </span>{" "}
-                                {answerTitle(question, answer.value)}
-                              </p>
-                              <p className="mt-1">
-                                <span className="font-semibold text-ink">
-                                  Tačan odgovor:
-                                </span>{" "}
-                                {answerTitle(question, correctValue(question))}
-                              </p>
-                              <p className="mt-1 text-muted">
-                                {answer.isCorrect ? "Tačno" : "Netačno"} ·{" "}
-                                {answer.earnedPoints} od {question.points} bodova
-                              </p>
+                              {isText ? (
+                                <>
+                                  <p className="font-semibold text-ink">Odgovor učenika:</p>
+                                  <p className="whitespace-pre-wrap break-words" dir="auto">
+                                    {answerTitle(question, written)}
+                                  </p>
+                                  {model.trim() !== "" ? (
+                                    <>
+                                      <p className="mt-1 font-semibold text-ink">
+                                        Uzorni odgovor:
+                                      </p>
+                                      <p className="whitespace-pre-wrap break-words" dir="auto">
+                                        {model}
+                                      </p>
+                                    </>
+                                  ) : null}
+                                  <p className="mt-1 text-muted">
+                                    {waiting
+                                      ? unfinished
+                                        ? "Test još nije predan"
+                                        : "Čeka pregled"
+                                      : `${answer.earnedPoints} od ${question.points} bodova`}
+                                  </p>
+                                </>
+                              ) : (
+                                <>
+                                  <p>
+                                    <span className="font-semibold text-ink">
+                                      Tvoj odgovor:
+                                    </span>{" "}
+                                    {answerTitle(question, answer.value)}
+                                  </p>
+                                  <p className="mt-1">
+                                    <span className="font-semibold text-ink">
+                                      Tačan odgovor:
+                                    </span>{" "}
+                                    {answerTitle(question, correctValue(question))}
+                                  </p>
+                                  <p className="mt-1 text-muted">
+                                    {fullMarks
+                                      ? "Tačno"
+                                      : answer.earnedPoints > 0
+                                        ? "Djelimično tačno"
+                                        : "Netačno"}{" "}
+                                    · {answer.earnedPoints} od {question.points} bodova
+                                  </p>
+                                </>
+                              )}
                             </div>
                           </details>
                         </td>
@@ -402,6 +549,9 @@ export default async function ResultsPage({
                           >
                             {effectiveGrade(attempt.score, maxPoints, attempt.gradeOverride)}
                             {attempt.gradeOverride !== null ? <span className="text-[9px]">*</span> : null}
+                            {pendingByAttempt.has(attempt.id) ? (
+                              <span title="Privremeno: pisani odgovori čekaju pregled">?</span>
+                            ) : null}
                           </span>
                           <GradeSelect sessionId={session.id} attemptId={attempt.id} auto={autoGrade(attempt.score, maxPoints)} override={attempt.gradeOverride} />
                         </span>
@@ -420,17 +570,23 @@ export default async function ResultsPage({
                 </td>
                 {questionRows.map((question) => (
                   <td key={question.id} className="px-1.5 py-2.5 text-center">
-                    <span
-                      className="inline-flex items-center gap-0.5 font-semibold text-forest-deep"
-                      title={answerTitle(question, correctValue(question))}
-                    >
-                      {question.type === "tf" ? null : (
-                        <Check className="h-3 w-3" />
-                      )}
-                      {question.type === "matching"
-                        ? `${question.pairs?.length ?? 0}/${question.pairs?.length ?? 0}`
-                        : answerLabel(question, question.correct)}
-                    </span>
+                    {question.type === "text" ? (
+                      <span className="text-muted" title="Pisani odgovor boduje nastavnik">
+                        –
+                      </span>
+                    ) : (
+                      <span
+                        className="inline-flex items-center gap-0.5 font-semibold text-forest-deep"
+                        title={answerTitle(question, correctValue(question))}
+                      >
+                        {question.type === "tf" ? null : (
+                          <Check className="h-3 w-3" />
+                        )}
+                        {question.type === "matching"
+                          ? `${question.pairs?.length ?? 0}/${question.pairs?.length ?? 0}`
+                          : answerLabel(question, question.correct)}
+                      </span>
+                    )}
                   </td>
                 ))}
                 <td className="px-3 py-2.5 text-center font-semibold text-muted">
@@ -458,8 +614,23 @@ export default async function ResultsPage({
             const correctCount = questionAnswers.filter(
               (answer) => answer.isCorrect,
             ).length;
-            const pct =
-              questionAnswers.length > 0
+            // Pisani: prosječan udio bodova na pregledanim odgovorima.
+            const isText = question.type === "text";
+            const graded = isText
+              ? questionAnswers.filter(
+                  (answer) =>
+                    submittedIds.has(answer.attemptId) && !isTextPending(answer.value),
+                )
+              : [];
+            const pct = isText
+              ? graded.length > 0 && question.points > 0
+                ? Math.round(
+                    (graded.reduce((total, answer) => total + answer.earnedPoints, 0) /
+                      (graded.length * question.points)) *
+                      100,
+                  )
+                : 0
+              : questionAnswers.length > 0
                 ? Math.round((correctCount / questionAnswers.length) * 100)
                 : 0;
 
@@ -484,8 +655,12 @@ export default async function ResultsPage({
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                      <span className="w-16 text-right font-data text-xs text-muted">
-                        {correctCount}/{questionAnswers.length} · {pct}%
+                      <span className="min-w-16 whitespace-nowrap text-right font-data text-xs text-muted">
+                        {isText
+                          ? graded.length > 0
+                            ? `pregledano ${graded.length} · ${pct}%`
+                            : "nema pregledanih"
+                          : `${correctCount}/${questionAnswers.length} · ${pct}%`}
                       </span>
                     </div>
                   </div>
@@ -499,7 +674,11 @@ export default async function ResultsPage({
                     </span>
                   ) : (
                     <span className="text-[0.7rem] text-muted">
-                      odgovor
+                      {question.type === "text"
+                        ? "pisani"
+                        : question.type === "ordering"
+                          ? "redoslijed"
+                          : "odgovor"}
                     </span>
                   )}
                 </div>

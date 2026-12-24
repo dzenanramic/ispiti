@@ -1,5 +1,6 @@
 import type { CorrectValue, QuestionType } from "@/db/schema";
 import type { QuestionPair } from "@/lib/types";
+import { readTextAnswer } from "@/lib/text-answer";
 
 export type QuestionForScore = {
   id: string;
@@ -10,29 +11,54 @@ export type QuestionForScore = {
 };
 
 /**
- * Bodovi za jedno pitanje, i to po dijelovima:
- * - `matching`: 1 bod za svaki tačno spojen par,
- * - `cloze_multi`: 1 bod po tačnoj praznini (djelimično bodovanje),
- * - ostalo (`single`/`multiple`/`cloze`/`tf`): tačan odgovor donosi
- *   `question.points`, netačan 0.
+ * Broj dijelova koji se boduju zasebno: praznine (`cloze_multi`), parovi
+ * (`matching`) i mjesta u redoslijedu (`ordering`). Ostali tipovi su jedan dio.
+ */
+export function partsForQuestion(question: MaxScoreInput): number {
+  if (question.type === "matching" && question.pairs) return question.pairs.length;
+  if (
+    (question.type === "cloze_multi" || question.type === "ordering") &&
+    Array.isArray(question.correct)
+  ) {
+    return question.correct.length;
+  }
+  return 1;
+}
+
+/**
+ * `points` je ukupno za pitanje, pa jedan dio nosi `points / broj dijelova`.
+ * Stari redovi kod kojih `points` nije djeljiv brojem dijelova: 1 bod po dijelu.
+ */
+export function pointsPerPart(question: MaxScoreInput): number {
+  const parts = partsForQuestion(question);
+  const points = Number.isFinite(question.points) ? question.points : 1;
+  if (parts <= 1) return points;
+  return points >= parts && points % parts === 0 ? points / parts : 1;
+}
+
+/**
+ * Bodovi za jedno pitanje:
+ * - `matching`, `cloze_multi`, `ordering`: po tačnom dijelu (djelimično bodovanje),
+ * - `text`: ono što je dao nastavnik (dok nije pregledano, 0),
+ * - ostalo (`single`/`cloze`/`tf`): tačan odgovor donosi `question.points`.
  */
 export function earnedPoints(
   question: QuestionForScore,
   value: unknown,
 ): number {
+  if (question.type === "text") {
+    const given = readTextAnswer(value)?.points ?? 0;
+    return Math.min(Math.max(given, 0), maxPointsForQuestion(question));
+  }
   if (question.type === "matching") {
-    return countCorrectPairs(question.pairs ?? [], value);
+    return countCorrectPairs(question.pairs ?? [], value) * pointsPerPart(question);
   }
-  if (question.type === "cloze_multi") {
-    const total = Array.isArray(question.correct) ? question.correct.length : 0;
-    const earned = correctBlankCount(question.correct, value);
-    return Math.min(Math.max(earned, 0), total);
+  if (question.type === "cloze_multi" || question.type === "ordering") {
+    // `ordering`: dio je mjesto na kojem stoji ispravna stavka.
+    const correct = Array.isArray(question.correct) ? question.correct : [];
+    return correctBlankCount(correct, value) * pointsPerPart(question);
   }
-  const points =
-    typeof question.points === "number" && Number.isFinite(question.points)
-      ? question.points
-      : 1;
-  return isAnswerCorrect(question.correct, value) ? points : 0;
+  return isAnswerCorrect(question.correct, value) ? pointsPerPart(question) : 0;
 }
 
 /** Broj tačno spojenih parova. Odgovor je niz `desniIndex` po lijevom paru. */
@@ -51,20 +77,14 @@ type MaxScoreInput = {
   pairs?: QuestionPair[] | null;
 };
 
-/**
- * Maksimalni bodovi jednog pitanja: `matching` po broju parova,
- * `cloze_multi` po broju praznina, ostalo `points`.
- */
+/** Maksimalni bodovi jednog pitanja; za sačuvane kvizove jednako `points`. */
 export function maxPointsForQuestion(question: MaxScoreInput): number {
-  if (question.type === "cloze_multi" && Array.isArray(question.correct)) {
-    return question.correct.length;
-  }
-  if (question.type === "matching" && question.pairs) {
-    return question.pairs.length;
-  }
-  return typeof question.points === "number" && Number.isFinite(question.points)
-    ? question.points
-    : 1;
+  const multiPart =
+    (question.type === "matching" && question.pairs) ||
+    ((question.type === "cloze_multi" || question.type === "ordering") &&
+      Array.isArray(question.correct));
+  if (multiPart) return partsForQuestion(question) * pointsPerPart(question);
+  return Number.isFinite(question.points) ? question.points : 1;
 }
 
 /** Pitanje je „tačno" za matricu ako je zaradilo sve predviđene bodove. */
@@ -73,6 +93,8 @@ export function isFullyCorrect(question: QuestionForScore, value: unknown): bool
 }
 
 export function isAnswerCorrect(correct: CorrectValue, value: unknown): boolean {
+  // Uzorni odgovor (`text`) se ne poredi automatski; boduje ga nastavnik.
+  if (typeof correct === "string") return false;
   if (typeof correct === "boolean") return value === correct;
 
   if (Array.isArray(correct)) {

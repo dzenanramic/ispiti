@@ -16,8 +16,10 @@ import {
   MAX_OPTIONS,
   MAX_PAIR_SIDE_LENGTH,
   MAX_PAIRS,
+  MAX_POINTS,
   MAX_PROMPT_LENGTH,
   MAX_QUESTIONS,
+  MAX_TEXT_ANSWER_LENGTH,
   MAX_TITLE_LENGTH,
 } from "@/lib/quiz-limits";
 import type { QuestionInput, QuestionPair } from "@/lib/types";
@@ -35,7 +37,15 @@ const textSchema = z.union([z.string(), z.number()]).transform(String);
 // Namjerno blago: ograničenja za čuvanje provjerava `cleanQuestions`, da jedan
 // predug tekst ili previše stavki ne obori cijeli uvoz.
 const aiQuestionSchema = z.object({
-  type: z.enum(["tf", "single", "cloze", "cloze_multi", "matching"]),
+  type: z.enum([
+    "tf",
+    "single",
+    "cloze",
+    "cloze_multi",
+    "matching",
+    "ordering",
+    "text",
+  ]),
   prompt: z.string().trim().min(3),
   options: z.array(textSchema).nullish(),
   // AI smije vratiti broj, slovo, tekst, niz ili -1 kad ne zna odgovor.
@@ -52,6 +62,11 @@ const aiQuestionSchema = z.object({
   // Neki modeli vrate parove kao { "lijevo": "desno" } umjesto niza parova.
   match: z.record(z.string(), textSchema).nullish(),
   needsReview: z.unknown().optional(),
+  /** Ukupni bodovi pitanja; broj ili tekst, provjerava ih `fitPoints`. */
+  points: z.unknown().optional(),
+  // Kod tipa `text` neki modeli uzorni odgovor vrate ovdje umjesto u `correct`.
+  answer: z.unknown().optional(),
+  modelAnswer: z.unknown().optional(),
 });
 
 type AiQuestion = z.infer<typeof aiQuestionSchema>;
@@ -341,7 +356,7 @@ function readSkipped(value: unknown): SkippedTask[] {
       task: entry.task.trim(),
       reason:
         (typeof entry.reason === "string" && entry.reason.trim()) ||
-        "Zadatak se ne može automatski ocijeniti.",
+        "Zadatak se ne može prikazati u kvizu.",
     });
   }
   return skipped;
@@ -378,6 +393,44 @@ function collectPairs(raw: AiQuestion): QuestionPair[] {
 }
 
 /**
+ * Bodovi po dijelu pitanja (praznina, par, stavka; inače cijelo pitanje), tako
+ * da je ukupno uvijek cijeli broj djeljiv brojem dijelova. `parts` je broj
+ * dijelova cijelog zadatka, a `largest` najveći broj dijelova u jednom pitanju.
+ * `changed` znači da zbir više nije ono što je model vratio. Bez upotrebljive
+ * vrijednosti vraća null.
+ */
+function fitPoints(
+  value: unknown,
+  parts: number,
+  largest = parts,
+): { perPart: number; changed: boolean } | null {
+  const total =
+    typeof value === "number"
+      ? value
+      : typeof value === "string"
+        ? Number(value.trim().replace(",", "."))
+        : Number.NaN;
+  const max = Math.floor(MAX_POINTS / largest);
+  if (!Number.isFinite(total) || total <= 0 || max < 1) return null;
+  const perPart = Math.min(max, Math.max(1, Math.round(total / parts)));
+  return { perPart, changed: perPart * parts !== total };
+}
+
+/** Uzorni odgovor nastavnika; "" kad ga nema. Tekst se ne mijenja. */
+function readModelAnswer(raw: AiQuestion): string {
+  for (const value of [raw.correct, raw.answer, raw.modelAnswer]) {
+    // Nabrajanje modeli ponekad vrate kao niz.
+    const text = (Array.isArray(value) ? value : [value])
+      .filter((item) => typeof item === "string")
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "-1")
+      .join("\n");
+    if (text) return text;
+  }
+  return "";
+}
+
+/**
  * Pretvara jedno AI pitanje u jedno ili više pitanja za editor, ili vraća
  * razlog zašto se ne može iskoristiti. Tekst se nikad ne skraćuje: predugo
  * se samo označi za pregled.
@@ -392,7 +445,14 @@ function cleanQuestion(
   const build = (
     question: Omit<QuestionInput, "needsReview">,
     flagged: boolean,
+    /** Broj dijelova; 0 kad pozivalac sam određuje bodove. */
+    parts = 1,
   ): QuestionInput => {
+    const fitted = parts > 0 ? fitPoints(raw.points, parts) : null;
+    if (fitted) {
+      question = { ...question, points: fitted.perPart * parts };
+      flagged ||= fitted.changed;
+    }
     const tooLong =
       question.prompt.length > MAX_PROMPT_LENGTH ||
       question.options.some((option) => option.length > MAX_OPTION_LENGTH) ||
@@ -423,18 +483,57 @@ function cleanQuestion(
     if (lefts.size !== pairs.length || rights.size !== pairs.length) {
       return "Ista stavka se ponavlja, pa parovi nisu jednoznačni.";
     }
-    return splitPairs(pairs).map((group) =>
-      build(
-        { type: "matching", prompt, options: [], correct: true, pairs: group },
-        review,
-      ),
+    const groups = splitPairs(pairs);
+    // Kod podijeljenog zadatka bodovi se dijele po parovima.
+    const fitted = fitPoints(
+      raw.points,
+      pairs.length,
+      Math.max(...groups.map((group) => group.length)),
     );
+    return groups.map((group) => {
+      const question = build(
+        { type: "matching", prompt, options: [], correct: true, pairs: group },
+        review || Boolean(fitted?.changed),
+        0,
+      );
+      return fitted
+        ? { ...question, points: fitted.perPart * group.length }
+        : question;
+    });
+  }
+
+  if (raw.type === "text") {
+    const answer = readModelAnswer(raw);
+    return [
+      build(
+        { type: "text", prompt, options: [], correct: answer },
+        // Bez uzornog odgovora ništa nije pogođeno, pa nema šta potvrditi.
+        answer !== "" && (review || answer.length > MAX_TEXT_ANSWER_LENGTH),
+      ),
+    ];
   }
 
   let options = (raw.options ?? [])
     .map((option) => option.trim())
     .filter(Boolean);
   if (options.length < 2) return "Nema najmanje dvije ponuđene opcije.";
+
+  if (raw.type === "ordering") {
+    if (options.length > MAX_OPTIONS) {
+      return `Redanje može imati najviše ${MAX_OPTIONS} stavki.`;
+    }
+    if (new Set(options.map(duplicateTextKey)).size !== options.length) {
+      return "Ista stavka se ponavlja, pa redoslijed nije jednoznačan.";
+    }
+    // Opcije su već u tačnom redu i ne miješaju se ovdje (to radi čuvanje).
+    // Izmiješan `correct` znači da model to nije poštovao.
+    const given = Array.isArray(raw.correct) ? raw.correct.map(Number) : [];
+    if (given.some((value, i) => i > 0 && value <= given[i - 1])) review = true;
+    const correct = options.map((_, index) => index);
+    return [
+      build({ type: "ordering", prompt, options, correct }, review, options.length),
+    ];
+  }
 
   if (raw.type === "cloze_multi") {
     // Dodaj prazninu ispred svake oznake (n) kojoj nedostaje `_____`.
@@ -472,7 +571,7 @@ function cleanQuestion(
     }
 
     const shuffled = shuffleOptions(options, answers, rng);
-    return [build({ type: "cloze_multi", prompt, ...shuffled }, review)];
+    return [build({ type: "cloze_multi", prompt, ...shuffled }, review, blanks)];
   }
 
   let correct = resolveOptionIndex(raw.correct, options) ?? -1;
@@ -519,6 +618,7 @@ function duplicateKey(raw: AiQuestion): string {
           duplicateTextKey(`${pair.left}=${pair.right}`),
         )
       : [],
+    raw.type === "text" ? duplicateTextKey(readModelAnswer(raw)) : "",
   ]);
 }
 
@@ -617,9 +717,10 @@ PRAVILA:
   hadis u prijevodu na bosanski sa prazninama, to su DVA pitanja tipa
   "cloze_multi" — jedan sa arapskim tekstom, drugi sa bosanskim prijevodom.
 - Ne pretvaraj zadatak dopunjavanja u "tf" ili "single"; zadrži tip koji
-  zadatak traži.
+  zadatak traži. Nastavnik hoće test kakav je napisao.
 - Napravi onoliko pitanja koliko dokument ima zadataka (najviše ${MAX_QUESTIONS}).
-- Ako je dokument tekst lekcije, a ne test, sam napravi pitanja iz lekcije.
+- Ako je dokument tekst lekcije, a ne test, sam napravi pitanja iz lekcije,
+  uglavnom tipova koji se automatski ocjenjuju (ne "text").
 - Dokument može sadržavati VIŠE LEKCIJA/POGLAVLJA (odvojenih oznakama
   „--- naziv ---" ili naslovima). Pitanja ravnomjerno rasporedi po SVIM
   lekcijama — ne pravi sva pitanja samo iz prvog dijela.
@@ -630,21 +731,55 @@ TAČNI ODGOVORI:
   „Ključ" ili odgovori označeni **ovako**), koristi ga i stavi needsReview: false.
   Podebljan naslov zadatka nije odgovor.
 - Ako tačan odgovor nije u dokumentu, predloži ga i stavi needsReview: true. Ako
-  ga ne možeš odrediti, stavi "correct": -1.
+  ga ne možeš odrediti, stavi "correct": -1. Ovo NE važi za "text" (vidi niže).
 - BANKA RIJEČI NIJE ODGOVOR. Ako dokument daje samo banku izmiješanih riječi, a
   ne kaže koja riječ ide u koju prazninu, pogađaš raspored — stavi needsReview: true.
 - Ako nisi siguran kako glasi hadis ili ajet, ne dopunjavaj po sjećanju: stavi
   needsReview: true.
 
+OTVORENA PITANJA ("text") — „napiši", „objasni", „komentar", „navedi hadis",
+„navedi tri", definicija i svaki drugi zadatak sa slobodnim odgovorom:
+- Jedan zadatak je jedno pitanje. NIKADA ga ne pretvaraj u pitanje sa ponuđenim
+  odgovorima. Ocjenjuje ga nastavnik.
+- "prompt" prepiši iz dokumenta, bez linija za odgovor („Odgovor: ____").
+- "options" je prazan niz. "correct" je uzorni odgovor prepisan iz ključa
+  nastavnika.
+- Ako ključa nema, stavi "correct": "" i needsReview: false. NE piši odgovor sam,
+  a hadis ili ajet nikada po sjećanju.
+- Pitanje sa ponuđenim odgovorima od kojih je više tačnih također je "text";
+  ponuđene odgovore navedi u "prompt".
+
+REDANJE ("ordering") — „poredaj po redoslijedu":
+- "options" su stavke (2 do ${MAX_OPTIONS}, sve različite) navedene U TAČNOM
+  redoslijedu, prema ključu. "correct" je [0, 1, 2, …].
+- Ako ključa nema, navedi redoslijed koji smatraš najboljim i stavi needsReview: true.
+- Ako zadatak traži brojeve mjesta iz izvora (npr. 1–7, a ponuđene su samo četiri
+  od sedam kategorija), poredaj ponuđene stavke međusobno i preformuliši uputu
+  samo koliko treba da ostane tačna, npr. „Poredaj ponuđene kategorije po
+  redoslijedu u hadisu." Iz upute izbaci dio o upisivanju brojeva
+  („upišite redni broj 1-7").
+
 ŠTA PRESKOČITI (upiši u "skipped" sa nazivom zadatka i kratkim razlogom):
-- Pitanje o činjenici ili definiciji sa kratkim i jasnim odgovorom smije postati
-  "single"; ako dokument ima ključ, tačna opcija mora biti iz njega.
-- Esej, „komentar", „navedi hadis", nabrajanje više stavki i redanje po
-  redoslijedu preskoči. Ne pretvaraj ih u pitanja sa ponuđenim odgovorima.
-- Pitanje koje ima više tačnih odgovora također preskoči.
+- Samo ono što se ne može prikazati: crtanje, usmeni zadatak, ponovljen zadatak.
+- Polja obrasca (ime, datum, razred) i skala ocjenjivanja nisu zadaci: ne pravi
+  pitanje i ne prijavljuj ih.
+
+BODOVI ("points") — ukupni bodovi pitanja:
+- Čitaj ih iz naslova („[12 bodova]", „[2 b.]", „[4 x 1.5 b. = 6 bodova]") i iz
+  uputa o bodovima po polju.
+- Ako od jednog zadatka nastane više pitanja, podijeli bodove tako da im je zbir
+  jednak bodovima zadatka.
+- Bodovi iz naslova zadatka su uvijek mjerodavni: zbir bodova svih pitanja iz tog
+  zadatka mora biti tačno toliki. Zadatak od [12 bodova] iz kojeg nastane jedno
+  pitanje ima "points": 12.
+- Kad od zadatka praviš dva pitanja (arapski tekst i njegov prijevod), podijeli
+  bodove po uputi iz dokumenta. Kad praviš samo jedno, ono nosi sve bodove.
+- Ako dokument ne navodi bodove, izostavi "points".
 
 TIPOVI I OPCIJE:
-- "tf" (tačno/netačno), "single" (jedan tačan odgovor), "cloze" (dopuna ponuđenom riječju), "cloze_multi" (hadis ili tekst sa više praznina), "matching" (povezivanje parova).
+- "tf" (tačno/netačno), "single" (jedan tačan odgovor), "cloze" (dopuna ponuđenom riječju), "cloze_multi" (hadis ili tekst sa više praznina), "matching" (povezivanje parova), "ordering" (redanje), "text" (slobodan odgovor).
+- "single" pravi samo od zadatka koji nudi odgovore (prepiši njih) ili od teksta
+  lekcije bez zadataka.
 - "single" ima TAČNO JEDNU tačnu opciju. Ostale su uvjerljive, ali jasno
   netačne, i nikad druga ispravna varijanta odgovora.
 - Netačna riječ nikad ne smije biti riječ koja bi ispravno popunila prazninu.
@@ -696,7 +831,7 @@ JSON format:
   "title": "kratak naziv kviza",
   "lesson": "kratak naziv lekcije ili prazan string",
   "skipped": [
-    { "task": "7. zadatak – komentar hadisa", "reason": "Traži slobodan tekst." }
+    { "task": "7. zadatak – nacrtaj shemu", "reason": "Traži crtanje." }
   ],
   "questions": [
     {
@@ -724,7 +859,9 @@ JSON format:
         { "left": "وَإِذَا مَاتَ فَاتَّبِعْهُ", "right": "Kada umre, isprati mu dženazu." }
       ],
       "needsReview": false
-    }
+    },
+    { "type": "text", "prompt": "Objasni značenje nijjeta.", "options": [], "correct": "", "points": 4, "needsReview": false },
+    { "type": "ordering", "prompt": "Poredaj radnje abdesta po redoslijedu.", "options": ["pranje lica", "pranje ruku do lakata", "potiranje glave", "pranje nogu"], "correct": [0, 1, 2, 3], "points": 4, "needsReview": false }
   ]
 }
 
@@ -1134,14 +1271,17 @@ export async function generateQuizFromText(
 
   const { draft, skippedTasks } = built;
   if (!hasAnswerKey(source)) {
-    draft.questions = draft.questions.map((q) => ({ ...q, needsReview: true }));
+    // Otvoreno pitanje bez uzornog odgovora nema šta da se potvrdi.
+    draft.questions = draft.questions.map((q) =>
+      q.type === "text" && q.correct === "" ? q : { ...q, needsReview: true },
+    );
   }
   if (draft.questions.length === 0) {
     if (skippedTasks.length > 0) {
       const shown = skippedTasks.slice(0, 3).map((s) => `${s.task}: ${s.reason.replace(/\.$/, "")}`);
       return {
         ok: false,
-        error: `Nijedan zadatak se ne može automatski ocijeniti, pa kviz nije napravljen. Preskočeno: ${skippedTasks.length} (${shown.join("; ")}). Ako imaš verziju s odgovorima (ključ), ubaci nju.`,
+        error: `Nijedan zadatak se ne može pretvoriti u pitanje, pa kviz nije napravljen. Preskočeno: ${skippedTasks.length} (${shown.join("; ")}).`,
       };
     }
     return {

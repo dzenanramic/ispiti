@@ -12,6 +12,8 @@ import {
 } from "@/db/schema";
 import { finalizeAttempt, jsonError } from "@/lib/attempts";
 import { matchingColumns, matchingOrder, toDisplayedIndices } from "@/lib/matching-key";
+import { countBlanks } from "@/lib/parse-questions";
+import { readTextAnswer } from "@/lib/text-answer";
 
 async function loadAttempt(token: string) {
   const [row] = await db
@@ -99,6 +101,7 @@ export async function GET(
       options: questions.options,
       pairs: questions.pairs,
       position: questions.position,
+      points: questions.points,
     })
     .from(questions)
     .where(eq(questions.quizId, attempt.quizId))
@@ -112,13 +115,30 @@ export async function GET(
   // `pairs` nikad ne ide učeniku: kod povezivanja dobija lijevu kolonu i
   // izmiješanu desnu, a sačuvani odgovor u prikazanim indeksima.
   const orders = new Map<string, number[]>();
-  const studentQuestions = questionRows.map(({ pairs, ...question }) => {
+  const textIds = new Set<string>();
+  const studentQuestions = questionRows.map(({ pairs, ...row }) => {
+    // Maksimum pitanja, izveden iz onoga što učenik i sam vidi (`correct` se
+    // ovdje ne čita). Stari redovi nose 1 bod po dijelu.
+    const parts =
+      row.type === "matching"
+        ? pairs.length
+        : row.type === "cloze_multi"
+          ? countBlanks(row.prompt)
+          : row.type === "ordering"
+            ? row.options.length
+            : 1;
+    const question = { ...row, points: parts > 0 && row.points % parts === 0 ? row.points : parts };
+    if (question.type === "text") textIds.add(question.id);
     if (question.type !== "matching") return question;
     const order = matchingOrder(attempt.attemptId, question.id, pairs.length);
     orders.set(question.id, order);
     return { ...question, ...matchingColumns(order, pairs) };
   });
   const saved = savedRows.map((row) => {
+    // Učenik dobija samo svoj tekst, bez bodova nastavnika.
+    if (textIds.has(row.questionId)) {
+      return { ...row, value: readTextAnswer(row.value)?.text ?? "" };
+    }
     const order = orders.get(row.questionId);
     if (!order || !Array.isArray(row.value)) return row;
     return { ...row, value: toDisplayedIndices(order, row.value) };

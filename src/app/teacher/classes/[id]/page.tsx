@@ -11,7 +11,16 @@ import {
   UserPlus,
 } from "lucide-react";
 import { db } from "@/db";
-import { attempts, classes, quizzes, sessions, students, teachers } from "@/db/schema";
+import {
+  answers,
+  attempts,
+  classes,
+  questions,
+  quizzes,
+  sessions,
+  students,
+  teachers,
+} from "@/db/schema";
 import { addStudentsAction, deactivateStudentAction, activateStudentAction } from "@/app/actions/classes";
 import { createSessionAction } from "@/app/actions/sessions";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
@@ -21,6 +30,7 @@ import { EmptyState, PageHeader, StatusBadge } from "@/components/ui";
 import { DEFAULT_DURATION_SECONDS } from "@/lib/durations";
 import { formatDateTime, studentWord, testWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
+import { isTextPending } from "@/lib/text-answer";
 
 export const metadata = { title: "Odjeljenje" };
 
@@ -104,6 +114,28 @@ export default async function ClassPage({
           .from(attempts)
           .where(inArray(attempts.sessionId, sessionIds))
       : [];
+
+  // Jedan upit za sve pisane odgovore predanih pokušaja.
+  const textRows =
+    sessionIds.length > 0
+      ? await db
+          .select({ sessionId: attempts.sessionId, value: answers.value })
+          .from(answers)
+          .innerJoin(questions, eq(answers.questionId, questions.id))
+          .innerJoin(attempts, eq(answers.attemptId, attempts.id))
+          .where(
+            and(
+              inArray(attempts.sessionId, sessionIds),
+              eq(attempts.status, "submitted"),
+              eq(questions.type, "text"),
+            ),
+          )
+      : [];
+  const pendingBySession = new Map<string, number>();
+  for (const row of textRows) {
+    if (!isTextPending(row.value)) continue;
+    pendingBySession.set(row.sessionId, (pendingBySession.get(row.sessionId) ?? 0) + 1);
+  }
 
   const openSession = sessionRows.find(
     (session) => session.status === "lobby" || session.status === "active",
@@ -375,6 +407,11 @@ export default async function ClassPage({
                           {sessionAttempts.length}/{activeStudents.length} pristupilo ·{" "}
                           {submitted.length} predalo
                         </span>
+                        {pendingBySession.has(session.id) ? (
+                          <span className="block text-xs font-semibold text-ink-soft">
+                            Čeka pregled: {pendingBySession.get(session.id)} (prosjek je privremen)
+                          </span>
+                        ) : null}
                       </span>
               <span className="text-right sm:block">
                         <span className="block text-sm font-semibold tabular-nums">

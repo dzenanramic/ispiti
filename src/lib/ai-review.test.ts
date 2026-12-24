@@ -131,3 +131,54 @@ it("šablonski uvoz ne označava pitanja", () => {
   expect(questions).toHaveLength(2);
   expect(questions.every((question) => !("needsReview" in question))).toBe(true);
 });
+
+describe("AI uvoz: text i ordering sa i bez ključa", () => {
+  const questions = [
+    { type: "text", prompt: "Objasni nijjet.", correct: "" },
+    { type: "text", prompt: "Šta je sened?", correct: "Lanac prenosilaca" },
+    { type: "ordering", prompt: "Poredaj.", options: ["a", "b"], correct: [0, 1] },
+  ];
+
+  async function flags(source: string) {
+    const content = JSON.stringify({ questions });
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json({ choices: [{ message: { content } }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await generateQuizFromText(source, "test");
+    if (!result.ok) throw new Error(result.error);
+    const body = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
+    return {
+      flags: result.draft.questions.map((q) => Boolean(q.needsReview)),
+      prompt: body.messages[1].content as string,
+    };
+  }
+
+  it("bez ključa označava sve osim otvorenog pitanja bez odgovora", async () => {
+    expect((await flags("Dovoljno dug tekst dokumenta.")).flags).toEqual([false, true, true]);
+  });
+
+  it("sa ključem prati model", async () => {
+    expect((await flags("Dovoljno dug tekst dokumenta.\nTačno: A")).flags).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("upit sadrži nova pravila", async () => {
+    const { prompt } = await flags("Dovoljno dug tekst dokumenta.");
+    for (const part of [
+      'OTVORENA PITANJA ("text")',
+      'REDANJE ("ordering")',
+      'BODOVI ("points")',
+      "NE piši odgovor sam",
+      "Bodovi iz naslova zadatka su uvijek mjerodavni",
+      '"type": "text"',
+      '"type": "ordering"',
+    ]) {
+      expect(prompt).toContain(part);
+    }
+    expect(prompt).not.toContain("redoslijedu preskoči");
+  });
+});

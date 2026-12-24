@@ -122,7 +122,10 @@ export async function createQuiz(
 
 /** Vrijednost koju `/answer` i bodovanje smatraju potpuno tačnom. */
 export function correctAnswer(question: QuestionFixture): AnswerValue {
-  return question.type === "matching" ? question.pairs.map((_, index) => index) : question.correct;
+  // `text` se ne boduje automatski; vraćeni uzorni odgovor je samo ispravnog oblika.
+  return question.type === "matching"
+    ? question.pairs.map((_, index) => index)
+    : (question.correct as AnswerValue);
 }
 
 /** Ispravnog oblika, ali nosi 0 bodova. */
@@ -137,6 +140,10 @@ export function wrongAnswer(question: QuestionFixture): AnswerValue {
       return (question.correct as number[]).map(() => -1);
     case "matching":
       return question.pairs.map(() => -1);
+    case "ordering":
+      return (question.correct as number[]).map(() => -1);
+    case "text":
+      return { text: "", points: null };
   }
 }
 

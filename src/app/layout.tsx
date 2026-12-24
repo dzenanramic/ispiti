@@ -10,6 +10,8 @@ const serif = Source_Serif_4({
 });
 
 const sans = Arimo({
+  // Zamjenski Arial bi preuzeo arapska slova prije Noto fonta (vidi globals.css).
+  adjustFontFallback: false,
   variable: "--font-arimo",
   subsets: ["latin", "latin-ext"],
   display: "swap",

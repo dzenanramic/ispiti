@@ -56,6 +56,7 @@ export default async function EditQuizPage({
           options: question.options,
           correct: question.correct,
           pairs: question.pairs,
+          points: question.points,
         })),
       }}
       classes={classRows}

@@ -10,7 +10,9 @@ import {
   MAX_OPTION_LENGTH,
   MAX_OPTIONS,
   MAX_PAIRS,
+  MAX_POINTS,
   MAX_QUESTIONS,
+  MAX_TEXT_ANSWER_LENGTH,
 } from "@/lib/quiz-limits";
 
 /** rng = 0 daje poznatu rotaciju: [a, b, c, d] → [b, c, d, a]. */
@@ -137,18 +139,18 @@ describe("buildDraft", () => {
   it("preskače neispravno pitanje, a ostala ostaju", () => {
     const { draft, skippedTasks } = build(
       [
-        { type: "essay", prompt: "Napiši komentar." },
+        { type: "drawing", prompt: "Nacrtaj shemu." },
         null,
         { type: "tf", prompt: HADITH, correct: true },
         { type: "tf", prompt: HADITH, correct: true },
       ],
-      { skipped: [{ task: "7. zadatak", reason: "Esej." }] },
+      { skipped: [{ task: "7. zadatak", reason: "Crtanje." }] },
     );
     expect(draft.questions).toHaveLength(1);
     expect(draft.questions[0].prompt).toBe(HADITH);
     expect(skippedTasks.map((s) => s.task)).toEqual([
       "7. zadatak",
-      "Napiši komentar.",
+      "Nacrtaj shemu.",
       "Pitanje 2",
     ]);
   });
@@ -256,4 +258,110 @@ describe("hasAnswerKey", () => {
     "Odgovori na pitanja: ukratko",
     "Dovoljan (2) | **Prag 40%**",
   ])("ne prepoznaje ključ: %s", (text) => expect(hasAnswerKey(text)).toBe(false));
+});
+
+describe("otvorena pitanja (text)", () => {
+  const answer = `${HADITH}\nDjela se cijene prema namjerama.`;
+
+  it("uzorni odgovor ostaje slovo po slovo, iz correct, answer ili modelAnswer", () => {
+    const { draft } = build([
+      { type: "text", prompt: "Navedi hadis o nijjetu.", correct: answer, options: null },
+      { type: "text", prompt: "Šta je sened?", answer: "Lanac prenosilaca" },
+      { type: "text", prompt: "Šta je matn?", correct: -1, modelAnswer: "Tekst hadisa" },
+      { type: "text", prompt: "Navedi dvoje.", correct: ["prvo", "drugo"] },
+      { type: "text", prompt: "Objasni nijjet.", correct: -1 },
+    ]);
+    expect(draft.questions.map((q) => q.correct)).toEqual([
+      answer,
+      "Lanac prenosilaca",
+      "Tekst hadisa",
+      "prvo\ndrugo",
+      "",
+    ]);
+    expect(draft.questions.every((q) => q.options.length === 0)).toBe(true);
+    expect(draft.questions.some((q) => q.needsReview)).toBe(false);
+  });
+
+  it("predug odgovor zadržava i označava; prazan ne traži potvrdu", () => {
+    const long = "a".repeat(MAX_TEXT_ANSWER_LENGTH + 1);
+    const [first, second] = build([
+      { type: "text", prompt: "Prvi zadatak", correct: long },
+      { type: "text", prompt: "Drugi zadatak", correct: "", needsReview: true },
+    ]).draft.questions;
+    expect(first).toMatchObject({ correct: long, needsReview: true });
+    expect(second.needsReview).toBeUndefined();
+  });
+});
+
+describe("redanje (ordering)", () => {
+  const items = ["prvo", "drugo", "treće", "četvrto"];
+
+  it("zadržava tačan red bez miješanja", () => {
+    const [q] = build([
+      { type: "ordering", prompt: "Poredaj.", options: items, correct: [0, 1, 2, 3] },
+    ]).draft.questions;
+    expect(q).toEqual({ type: "ordering", prompt: "Poredaj.", options: items, correct: [0, 1, 2, 3] });
+  });
+
+  it("izmiješan correct označava za provjeru", () => {
+    const [q] = build([
+      { type: "ordering", prompt: "Poredaj.", options: items, correct: [2, 0, 1, 3] },
+    ]).draft.questions;
+    expect(q).toMatchObject({ options: items, correct: [0, 1, 2, 3], needsReview: true });
+  });
+
+  it("preskače ponovljene, premalo i previše stavki", () => {
+    const { draft, skippedTasks } = build([
+      { type: "ordering", prompt: "Duple", options: ["a", "b", "a"] },
+      { type: "ordering", prompt: "Jedna", options: ["a"] },
+      { type: "ordering", prompt: "Previše", options: words(MAX_OPTIONS + 1) },
+    ]);
+    expect(draft.questions).toHaveLength(0);
+    expect(skippedTasks.map((s) => s.task)).toEqual(["Duple", "Jedna", "Previše"]);
+  });
+});
+
+describe("bodovi", () => {
+  const blanks = { type: "cloze_multi", prompt: "_____ i _____ i _____", options: ["a", "b", "c"], correct: [0, 1, 2] };
+  const single = { type: "single", prompt: "Pitanje", options: ["a", "b"], correct: 0 };
+  const one = (question: object) => build([question]).draft.questions[0];
+
+  it.each([
+    [blanks, 9, 9, false],
+    [blanks, 10, 9, true],
+    [blanks, 1, 3, true],
+    [blanks, 1000, 99, true],
+    [single, 1.5, 2, true],
+    [single, "1,5", 2, true],
+    [single, "12", 12, false],
+    [single, 500, MAX_POINTS, true],
+  ])("%#: %j bodova", (question, points, expected, flagged) => {
+    const q = one({ ...question, points });
+    expect(q.points).toBe(expected);
+    expect(Boolean(q.needsReview)).toBe(flagged);
+  });
+
+  it.each([undefined, null, 0, -2, "puno", ""])("neupotrebljivo (%j) izostavlja", (points) => {
+    expect(one({ ...single, points })).not.toHaveProperty("points");
+  });
+
+  it("redanje i text", () => {
+    expect(one({ type: "ordering", prompt: "Poredaj.", options: words(4), points: 6 }))
+      .toMatchObject({ points: 8, needsReview: true });
+    expect(one({ type: "text", prompt: "Objasni.", correct: "", points: 1.5 }))
+      .toMatchObject({ points: 2, needsReview: true });
+  });
+
+  it("podijeljeno povezivanje dijeli bodove po paru", () => {
+    const { draft } = build([{ type: "matching", prompt: "Poveži.", pairs: pairs(9), points: 18 }]);
+    expect(draft.questions.map((q) => q.points)).toEqual([10, 8]);
+    expect(draft.questions.some((q) => q.needsReview)).toBe(false);
+    const rounded = build([{ type: "matching", prompt: "Poveži.", pairs: pairs(9), points: 12 }]);
+    expect(rounded.draft.questions.map((q) => q.points)).toEqual([5, 4]);
+    expect(rounded.draft.questions.every((q) => q.needsReview)).toBe(true);
+    // Zbir preko granice jednog pitanja je u redu kad se podijeli na dva.
+    const large = build([{ type: "matching", prompt: "Poveži.", pairs: pairs(12), points: 120 }]);
+    expect(large.draft.questions.map((q) => q.points)).toEqual([60, 60]);
+    expect(large.draft.questions.some((q) => q.needsReview)).toBe(false);
+  });
 });

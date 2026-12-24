@@ -19,6 +19,7 @@ import { getBaseUrl } from "@/lib/base-url";
 import { pointWord, studentWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
 import { listClassDeviceBindings } from "@/lib/student-devices";
+import { isTextPending } from "@/lib/text-answer";
 
 export const dynamic = "force-dynamic";
 
@@ -58,7 +59,7 @@ export default async function SessionPage({
   }
 
   const questionRows = await db
-    .select({ id: questions.id, points: questions.points })
+    .select({ id: questions.id, type: questions.type, points: questions.points })
     .from(questions)
     .where(eq(questions.quizId, session.quizId));
   const maxPoints = questionRows.reduce((total, question) => total + question.points, 0);
@@ -88,10 +89,28 @@ export default async function SessionPage({
   const answerRows =
     attemptIds.length > 0
       ? await db
-          .select({ attemptId: answers.attemptId, questionId: answers.questionId })
+          .select({
+            attemptId: answers.attemptId,
+            questionId: answers.questionId,
+            value: answers.value,
+          })
           .from(answers)
           .where(inArray(answers.attemptId, attemptIds))
       : [];
+
+  // Pisani odgovori predanih pokušaja koje nastavnik još nije pregledao.
+  const textQuestionIds = new Set(
+    questionRows.filter((question) => question.type === "text").map((question) => question.id),
+  );
+  const submittedIds = new Set(
+    attemptRows.filter((attempt) => attempt.status === "submitted").map((attempt) => attempt.id),
+  );
+  const pendingText = answerRows.filter(
+    (row) =>
+      textQuestionIds.has(row.questionId) &&
+      submittedIds.has(row.attemptId) &&
+      isTextPending(row.value),
+  ).length;
 
   const joinUrl = `${await getBaseUrl()}/j/${session.code}`;
   const qrDataUrl = await QRCode.toDataURL(joinUrl, {
@@ -182,6 +201,7 @@ export default async function SessionPage({
         joinUrl={joinUrl}
         qrDataUrl={qrDataUrl}
         initial={initial}
+        pendingText={pendingText}
       />
     </>
   );

@@ -4,6 +4,8 @@ import {
   isAnswerCorrect,
   isFullyCorrect,
   maxScore,
+  partsForQuestion,
+  pointsPerPart,
   scoreAnswers,
   type QuestionForScore,
 } from "@/lib/grading";
@@ -115,5 +117,73 @@ describe("isAnswerCorrect", () => {
   it("cloze_multi je tačan samo ako su sve praznine tačne", () => {
     expect(isAnswerCorrect([0, 1, 2], [0, 1, 2])).toBe(true);
     expect(isAnswerCorrect([0, 1, 2], [0, 1, 0])).toBe(false);
+  });
+});
+
+describe("ukupni bodovi po dijelovima", () => {
+  const cloze: QuestionForScore = { id: "c", type: "cloze_multi", correct: [0, 1, 2], points: 9 };
+
+  it("3 praznine sa 9 bodova nose po 3", () => {
+    expect(partsForQuestion(cloze)).toBe(3);
+    expect(pointsPerPart(cloze)).toBe(3);
+    expect(earnedPoints(cloze, [0, 1, 0])).toBe(6);
+    expect(maxScore(cloze)).toBe(9);
+    expect(isFullyCorrect(cloze, [0, 1, 2])).toBe(true);
+    expect(isFullyCorrect(cloze, [0, 1, -1])).toBe(false);
+  });
+
+  it("povezivanje sa 6 bodova za 3 para", () => {
+    const question: QuestionForScore = {
+      id: "m",
+      type: "matching",
+      correct: true,
+      points: 6,
+      pairs: pairs3,
+    };
+    expect(earnedPoints(question, [0, 1, 0])).toBe(4);
+    expect(maxScore(question)).toBe(6);
+  });
+
+  it("nedjeljivi stari bodovi: 1 po dijelu", () => {
+    const legacy = { ...cloze, points: 10 };
+    expect(pointsPerPart(legacy)).toBe(1);
+    expect(earnedPoints(legacy, [0, 1, 2])).toBe(3);
+    expect(maxScore(legacy)).toBe(3);
+  });
+});
+
+describe("ordering", () => {
+  const question: QuestionForScore = { id: "o", type: "ordering", correct: [2, 0, 1], points: 6 };
+
+  it("boduje svako tačno mjesto", () => {
+    expect(earnedPoints(question, [2, 0, 1])).toBe(6);
+    expect(earnedPoints(question, [2, -1, -1])).toBe(2);
+    expect(earnedPoints(question, [0, 1, 2])).toBe(0);
+    expect(earnedPoints(question, undefined)).toBe(0);
+    expect(maxScore(question)).toBe(6);
+    expect(isFullyCorrect(question, [2, 0, 1])).toBe(true);
+    expect(isAnswerCorrect(question.correct, [2, 0, 1])).toBe(true);
+  });
+});
+
+describe("text", () => {
+  const question: QuestionForScore = { id: "x", type: "text", correct: "uzor", points: 5 };
+
+  it.each<[string, unknown, number]>([
+    ["nepregledan", { text: "uzor", points: null }, 0],
+    ["dodijeljeni bodovi", { text: "nešto", points: 3 }, 3],
+    ["preko maksimuma", { text: "nešto", points: 50 }, 5],
+    ["negativno", { text: "nešto", points: -2 }, 0],
+    ["goli tekst", "uzor", 0],
+    ["bez odgovora", undefined, 0],
+  ])("%s", (_name, value, points) => {
+    expect(earnedPoints(question, value)).toBe(points);
+  });
+
+  it("tačno je samo sa punim bodovima", () => {
+    expect(isFullyCorrect(question, { text: "a", points: 5 })).toBe(true);
+    expect(isFullyCorrect(question, { text: "a", points: 4 })).toBe(false);
+    expect(isAnswerCorrect("uzor", "uzor")).toBe(false);
+    expect(scoreAnswers([question], [{ questionId: "x", value: { text: "a", points: 4 } }])).toBe(4);
   });
 });

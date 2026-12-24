@@ -14,6 +14,7 @@ import { jsonError } from "@/lib/attempts";
 import { getSession } from "@/lib/auth";
 import { maxScore } from "@/lib/grading";
 import { listClassDeviceBindings } from "@/lib/student-devices";
+import { isTextPending } from "@/lib/text-answer";
 
 export async function GET(
   _request: NextRequest,
@@ -53,6 +54,7 @@ export async function GET(
   const [questionRows, studentRows, attemptRows, bindingRows] = await Promise.all([
     db
       .select({
+        id: questions.id,
         points: questions.points,
         type: questions.type,
         correct: questions.correct,
@@ -93,11 +95,15 @@ export async function GET(
             questionId: answers.questionId,
             isCorrect: answers.isCorrect,
             earnedPoints: answers.earnedPoints,
+            value: answers.value,
           })
           .from(answers)
           .where(inArray(answers.attemptId, attemptIds))
       : [];
 
+  const textIds = new Set(
+    questionRows.filter((question) => question.type === "text").map((question) => question.id),
+  );
   const bindingByStudent = new Map(bindingRows.map((binding) => [binding.studentId, binding]));
   const attemptByStudent = new Map(attemptRows.map((attempt) => [attempt.studentId, attempt]));
   const answersByAttempt = new Map<string, typeof answerRows>();
@@ -147,6 +153,13 @@ export async function GET(
           status: attempt.status,
           score: liveScore,
           answered: attemptAnswers.length,
+          // Napisani odgovori koje nastavnik tek treba pregledati.
+          pendingText:
+            attempt.status === "submitted"
+              ? attemptAnswers.filter(
+                  (answer) => textIds.has(answer.questionId) && isTextPending(answer.value),
+                ).length
+              : 0,
           joinedAt: attempt.joinedAt,
           submittedAt: attempt.submittedAt,
           leftAt: attempt.leftAt,

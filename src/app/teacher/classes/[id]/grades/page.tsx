@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { Download, Percent } from "lucide-react";
 import { db } from "@/db";
 import {
+  answers,
   attempts,
   classes,
   questions,
@@ -16,6 +17,7 @@ import { Banner, EmptyState, PageHeader, StatRow } from "@/components/ui";
 import { formatDate, percent, pointWord, studentWord, testWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
 import { GRADE_SCALE_LABEL, effectiveGrade, gradeFromPercent } from "@/lib/grade-scale";
+import { isTextPending } from "@/lib/text-answer";
 
 export const metadata = { title: "Uspjeh" };
 
@@ -92,6 +94,7 @@ export default async function SuccessPage({
     sessionIds.length > 0
       ? await db
           .select({
+            id: attempts.id,
             sessionId: attempts.sessionId,
             studentId: attempts.studentId,
             status: attempts.status,
@@ -101,6 +104,28 @@ export default async function SuccessPage({
           .from(attempts)
           .where(inArray(attempts.sessionId, sessionIds))
       : [];
+
+  // Jedan upit za sve pisane odgovore predanih pokušaja.
+  const textRows =
+    sessionIds.length > 0
+      ? await db
+          .select({ attemptId: answers.attemptId, value: answers.value })
+          .from(answers)
+          .innerJoin(questions, eq(answers.questionId, questions.id))
+          .innerJoin(attempts, eq(answers.attemptId, attempts.id))
+          .where(
+            and(
+              inArray(attempts.sessionId, sessionIds),
+              eq(attempts.status, "submitted"),
+              eq(questions.type, "text"),
+            ),
+          )
+      : [];
+  const pendingByAttempt = new Map<string, number>();
+  for (const row of textRows) {
+    if (!isTextPending(row.value)) continue;
+    pendingByAttempt.set(row.attemptId, (pendingByAttempt.get(row.attemptId) ?? 0) + 1);
+  }
 
   // Test koji nije imao nijedan pokušaj ne ulazi u tabelu — inače greškom
   // otvoren i zatvoren test podiže maksimum svima.
@@ -120,6 +145,7 @@ export default async function SuccessPage({
     let submittedMax = 0;
     let graded = 0;
     let hasOverride = false;
+    let pending = 0;
 
     const cells = gradedSessions.map((session) => {
       const attempt = attemptRows.find(
@@ -137,12 +163,13 @@ export default async function SuccessPage({
       submittedMax += max;
       graded += 1;
       if (attempt.gradeOverride !== null) hasOverride = true;
+      pending += pendingByAttempt.get(attempt.id) ?? 0;
       return { session, attempt, max };
     });
 
     const pct =
       graded > 0 && submittedMax > 0 ? percent(totalScore, submittedMax) : null;
-    return { student, cells, totalScore, submittedMax, graded, hasOverride, pct };
+    return { student, cells, totalScore, submittedMax, graded, hasOverride, pending, pct };
   });
 
   const withResults = rows.filter((row) => row.graded > 0);
@@ -153,6 +180,7 @@ export default async function SuccessPage({
             withResults.length,
         )
       : null;
+  const pendingTotal = rows.reduce((total, row) => total + row.pending, 0);
   return (
     <>
       <PageHeader
@@ -177,6 +205,9 @@ export default async function SuccessPage({
               predanih testova. * pored ukupne ocjene znači da red sadrži ručno
               promijenjenu ocjenu po testu — ručne ispravke ne ulaze u ukupnu
               ocjenu.
+              {pendingTotal > 0
+                ? " ? pored ocjene znači da pisani odgovori čekaju pregled, pa su bodovi, procenat i ocjena privremeni."
+                : null}
             </p>
           </Banner>
         </div>
@@ -210,6 +241,7 @@ export default async function SuccessPage({
           {
             label: "Prosjek odjeljenja",
             value: classAverage === null ? "—" : `${classAverage}%`,
+            hint: pendingTotal > 0 ? `privremeno, čeka pregled: ${pendingTotal}` : undefined,
           },
         ]}
       />
@@ -263,12 +295,17 @@ export default async function SuccessPage({
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ student, cells, totalScore, submittedMax, graded, hasOverride, pct }) => (
+                {rows.map(({ student, cells, totalScore, submittedMax, graded, hasOverride, pending, pct }) => (
                   <tr key={student.id} className="border-b border-rule last:border-0">
                     <td className="sticky left-0 z-10 bg-paper px-4 py-3 font-medium">
                       <span className="block max-w-[13rem] truncate">
                         {student.name}
                       </span>
+                      {pending > 0 ? (
+                        <span className="block text-[10px] font-normal text-ink-soft">
+                          čeka pregled: {pending}
+                        </span>
+                      ) : null}
                     </td>
 
                     {cells.map(({ session, attempt, max }) => {
@@ -289,6 +326,7 @@ export default async function SuccessPage({
                       }
 
                       const cellPct = percent(attempt.score, max);
+                      const cellPending = pendingByAttempt.get(attempt.id) ?? 0;
                       return (
                         <td key={session.id} className="px-3 py-3 text-center">
                           <span className={`font-semibold ${successTextTone(cellPct)}`}>
@@ -296,8 +334,16 @@ export default async function SuccessPage({
                           </span>
                           <span className="text-xs text-muted">/{max}</span>
                           <span className="block text-[11px] font-bold text-forest-deep" title={attempt.gradeOverride !== null ? "Ručno promijenjena ocjena" : "Automatska ocjena iz procenta"}>
-                            ocjena {effectiveGrade(attempt.score, max, attempt.gradeOverride)}{attempt.gradeOverride !== null ? "*" : ""}
+                            ocjena {effectiveGrade(attempt.score, max, attempt.gradeOverride)}{attempt.gradeOverride !== null ? "*" : ""}{cellPending > 0 ? "?" : ""}
                           </span>
+                          {cellPending > 0 ? (
+                            <a
+                              href={`/teacher/sessions/${session.id}/results#pregled`}
+                              className="block text-[10px] font-normal text-ink-soft underline"
+                            >
+                              čeka pregled: {cellPending}
+                            </a>
+                          ) : null}
                         </td>
                       );
                     })}
@@ -317,7 +363,7 @@ export default async function SuccessPage({
                           : undefined
                       }
                     >
-                      {pct === null ? "—" : `${gradeFromPercent(pct)}${hasOverride ? "*" : ""}`}
+                      {pct === null ? "—" : `${gradeFromPercent(pct)}${hasOverride ? "*" : ""}${pending > 0 ? "?" : ""}`}
                     </td>
                     <td
                       className="px-3 py-3 text-center font-semibold tabular-nums"

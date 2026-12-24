@@ -204,8 +204,8 @@ export const answer = {
     section(page, "Jedan odgovor").getByRole("button", { name: /4$/ }).click(),
   cloze: (page: Page) => button(section(page, "Dopuni"), "Sarajevo").click(),
   async clozeMulti(page: Page) {
-    await button(section(page, "Popuni hadiš"), "istoku").click();
-    await button(section(page, "Popuni hadiš"), "zapadu").click();
+    await button(section(page, "Popuni hadis"), "istoku").click();
+    await button(section(page, "Popuni hadis"), "zapadu").click();
   },
   async matching(page: Page) {
     const buttons = section(page, "Poveži parove").locator("button");

@@ -26,18 +26,26 @@ import {
   MAX_OPTIONS,
   MAX_PAIR_SIDE_LENGTH,
   MAX_PAIRS,
+  MAX_POINTS,
   MAX_PROMPT_LENGTH,
   MAX_QUESTIONS,
+  MAX_TEXT_ANSWER_LENGTH,
   optionLetter,
 } from "@/lib/quiz-limits";
 import { DurationOptions } from "@/components/DurationOptions";
+import { QuestionPoints } from "@/components/QuestionPoints";
 import { DEFAULT_DURATION_SECONDS } from "@/lib/durations";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "@/lib/upload-limit";
 import type { QuestionInput, QuestionType } from "@/lib/types";
 import type { AiQuizMeta } from "@/lib/ai-quiz";
 
-type EditorQuestion = QuestionInput & {
+type EditorQuestion = Omit<QuestionInput, "points"> & {
   key: string;
+  /**
+   * Sadržaj polja za bodove: po dijelu kod pitanja s dijelovima, inače ukupno.
+   * Ukupni bodovi se računaju iz ovoga (`totalPointsOf`).
+   */
+  unitPoints: string;
   /** Praznine koje je nastavnik sam izabrao (samo za `cloze_multi` uz AI prijedlog). */
   pickedBlanks?: number[];
 };
@@ -59,6 +67,14 @@ const TYPE_LABELS: Record<QuestionType, string> = {
   cloze: "Dopuna (ponuđene riječi)",
   cloze_multi: "Hadis / tekst — više praznina",
   matching: "Povezivanje parova",
+  ordering: "Poredaj po redoslijedu",
+  text: "Pisani odgovor (ocjenjuje nastavnik)",
+};
+
+const PART_POINTS_LABELS: Partial<Record<QuestionType, string>> = {
+  cloze_multi: "Bodova po praznini",
+  matching: "Bodova po paru",
+  ordering: "Bodova po stavci",
 };
 
 // Primjer koji stoji u samom polju: pokazuje sva tri tipa pitanja.
@@ -101,24 +117,64 @@ function pluralBs(n: number, one: string, few: string, many: string): string {
   return many;
 }
 
+/** Broj dijelova koji se zasebno boduju, ili null za pitanja bez dijelova. */
+function partCount(q: Omit<QuestionInput, "points">): number | null {
+  if (q.type === "cloze_multi") return countBlanks(q.prompt);
+  if (q.type === "matching") return q.pairs?.length ?? 0;
+  if (q.type === "ordering") return q.options.length;
+  return null;
+}
+
+/** Ukupni bodovi pitanja, ili null dok u polju nije cijeli broj od 1 naviše. */
+function totalPointsOf(q: EditorQuestion): number | null {
+  const unit = Number(q.unitPoints);
+  if (!Number.isInteger(unit) || unit < 1) return null;
+  return unit * (partCount(q) ?? 1);
+}
+
+function identityOrder(length: number): number[] {
+  return Array.from({ length }, (_, i) => i);
+}
+
+/** Pitanje iz baze, AI prijedloga ili šablona u oblik koji koristi editor. */
+function toEditorQuestion(input: QuestionInput, key: string): EditorQuestion {
+  const { points, ...question } = input;
+  let { options, correct } = question;
+
+  if (question.type === "ordering") {
+    // U editoru su stavke poredane tačnim redoslijedom.
+    const order = Array.isArray(correct) ? correct : [];
+    const isPermutation =
+      order.length === options.length &&
+      new Set(order).size === order.length &&
+      order.every((value) => options[value] !== undefined);
+    if (isPermutation) options = order.map((value) => question.options[value]);
+    correct = identityOrder(options.length);
+  } else if (question.type === "text" && typeof correct !== "string") {
+    correct = "";
+  }
+
+  const parts = partCount({ ...question, options, correct });
+  let unit = points ?? 1;
+  if (parts !== null) {
+    // Stari zbir koji nije djeljiv brojem dijelova vraća se na 1 po dijelu.
+    unit = points && parts > 0 && points % parts === 0 ? points / parts : 1;
+  }
+
+  return { ...question, options, correct, key, unitPoints: String(unit) };
+}
+
 function blankQuestion(type: QuestionType = "single"): EditorQuestion {
+  const base = { key: makeKey(), type, prompt: "", unitPoints: "1" };
   if (type === "tf") {
-    return { key: makeKey(), type, prompt: "", options: [], correct: true };
+    return { ...base, options: [], correct: true };
   }
   if (type === "cloze_multi") {
-    return {
-      key: makeKey(),
-      type,
-      prompt: "",
-      options: ["", "", "", ""],
-      correct: [],
-    };
+    return { ...base, options: ["", "", "", ""], correct: [] };
   }
   if (type === "matching") {
     return {
-      key: makeKey(),
-      type,
-      prompt: "",
+      ...base,
       options: [],
       correct: true,
       pairs: [
@@ -128,13 +184,13 @@ function blankQuestion(type: QuestionType = "single"): EditorQuestion {
       ],
     };
   }
-  return {
-    key: makeKey(),
-    type,
-    prompt: "",
-    options: ["", "", "", ""],
-    correct: 0,
-  };
+  if (type === "ordering") {
+    return { ...base, options: ["", "", ""], correct: identityOrder(3) };
+  }
+  if (type === "text") {
+    return { ...base, options: [], correct: "" };
+  }
+  return { ...base, options: ["", "", "", ""], correct: 0 };
 }
 
 function withCorrect(q: EditorQuestion, correct: number): EditorQuestion {
@@ -144,7 +200,8 @@ function withCorrect(q: EditorQuestion, correct: number): EditorQuestion {
 
 /** Odgovor nije određen (-1 ili indeks van opcija), pa se ne može potvrditi. */
 function isUnresolved(q: EditorQuestion): boolean {
-  if (q.type === "matching") return false;
+  // Kod redoslijeda je odgovor sam poredak, a pisani odgovor ocjenjuje nastavnik.
+  if (q.type === "matching" || q.type === "ordering" || q.type === "text") return false;
   if (q.type === "tf") return typeof q.correct !== "boolean";
 
   const valid = (value: unknown) =>
@@ -164,6 +221,21 @@ function isUnresolved(q: EditorQuestion): boolean {
 
 /** Greška za jedno pitanje ili null ako se može sačuvati. */
 function questionError(question: EditorQuestion, index: number): string | null {
+  return contentError(question, index) ?? pointsError(question, index);
+}
+
+function pointsError(question: EditorQuestion, index: number): string | null {
+  const total = totalPointsOf(question);
+  if (total === null) {
+    return `Pitanje ${index + 1}: upiši bodove kao cijeli broj od 1 do ${MAX_POINTS}.`;
+  }
+  if (total > MAX_POINTS) {
+    return `Pitanje ${index + 1}: ukupno bodova je ${total}, a najviše je ${MAX_POINTS}.`;
+  }
+  return null;
+}
+
+function contentError(question: EditorQuestion, index: number): string | null {
   const label = `Pitanje ${index + 1}`;
   if (!question.prompt.trim()) return `${label}: tekst je obavezan.`;
 
@@ -214,7 +286,35 @@ function questionError(question: EditorQuestion, index: number): string | null {
     return null;
   }
 
+  if (question.type === "text") {
+    const answer = typeof question.correct === "string" ? question.correct.trim() : "";
+    if (answer.length > MAX_TEXT_ANSWER_LENGTH) {
+      return `${label}: uzorni odgovor je predug (najviše ${MAX_TEXT_ANSWER_LENGTH} znakova).`;
+    }
+    return null;
+  }
+
   const options = question.options.map((option) => option.trim());
+
+  if (question.type === "ordering") {
+    if (options.length < 2) {
+      return `${label}: redoslijed traži najmanje dvije stavke.`;
+    }
+    if (options.length > MAX_OPTIONS) {
+      return `${label}: najviše ${MAX_OPTIONS} stavki.`;
+    }
+    if (options.some((option) => !option)) {
+      return `${label}: popuni sve stavke ili obriši praznu.`;
+    }
+    if (options.some((option) => option.length > MAX_OPTION_LENGTH)) {
+      return `${label}: stavka je preduga (najviše ${MAX_OPTION_LENGTH} znakova).`;
+    }
+    if (new Set(options.map(duplicateTextKey)).size !== options.length) {
+      return `${label}: dvije stavke su iste.`;
+    }
+    return null;
+  }
+
   if (options.length < 2) {
     return `${label}: potrebne su najmanje dvije opcije.`;
   }
@@ -312,10 +412,9 @@ export function QuizEditor({
   );
   const [questions, setQuestions] = useState<EditorQuestion[]>(
     initial
-      ? initial.questions.map((question, index) => ({
-          ...question,
-          key: `initial-${index}`,
-        }))
+      ? initial.questions.map((question, index) =>
+          toEditorQuestion(question, `initial-${index}`),
+        )
       : [blankQuestion("single")],
   );
   const [error, setError] = useState<string | null>(initialError ?? null);
@@ -349,7 +448,11 @@ export function QuizEditor({
   }
 
   function changeType(index: number, type: QuestionType) {
-    const question = questions[index];
+    const previous = questions[index];
+    // Bodovi ostaju samo unutar iste vrste (po dijelu ili ukupno).
+    const samePointsKind =
+      Boolean(PART_POINTS_LABELS[previous.type]) === Boolean(PART_POINTS_LABELS[type]);
+    const question = samePointsKind ? previous : { ...previous, unitPoints: "1" };
     // Nepotvrđeno AI pitanje ne smije promjenom tipa tiho dobiti zadani odgovor
     // („Tačno" ili A): odgovor postaje neodređen (-1), a oznaka ostaje.
     if (type === "tf") {
@@ -379,6 +482,30 @@ export function QuizEditor({
       });
       return;
     }
+    if (type === "ordering") {
+      const items =
+        question.options.length >= 2 ? question.options : ["", "", ""];
+      updateQuestion(index, {
+        ...question,
+        type,
+        options: items,
+        correct: identityOrder(items.length),
+        pairs: [],
+        pickedBlanks: [],
+      });
+      return;
+    }
+    if (type === "text") {
+      updateQuestion(index, {
+        ...question,
+        type,
+        options: [],
+        correct: "",
+        pairs: [],
+        pickedBlanks: [],
+      });
+      return;
+    }
     const options =
       type === "cloze_multi"
         ? [...question.options, "", "", "", ""].slice(0, Math.max(4, question.options.length))
@@ -390,7 +517,9 @@ export function QuizEditor({
         ? Array.from({ length: countBlanks(question.prompt) }, () => -1)
         : typeof question.correct === "number"
           ? question.correct
-          : Array.isArray(question.correct) || question.needsReview
+          : Array.isArray(question.correct) ||
+              typeof question.correct === "string" ||
+              question.needsReview
             ? -1
             : 0;
     updateQuestion(index, {
@@ -455,6 +584,23 @@ export function QuizEditor({
     if (oIndex === current) correct = -1;
     else if (oIndex < current) correct = current - 1;
     updateQuestion(qIndex, { ...question, options, correct });
+  }
+
+  /** Stavke redoslijeda: poredak u editoru je tačan odgovor. */
+  function setOrderingItems(qIndex: number, items: string[]) {
+    updateQuestion(qIndex, {
+      ...questions[qIndex],
+      options: items,
+      correct: identityOrder(items.length),
+    });
+  }
+
+  function moveOrderingItem(qIndex: number, itemIndex: number, direction: -1 | 1) {
+    const items = [...questions[qIndex].options];
+    const target = itemIndex + direction;
+    if (target < 0 || target >= items.length) return;
+    [items[itemIndex], items[target]] = [items[target], items[itemIndex]];
+    setOrderingItems(qIndex, items);
   }
 
   /** Uskladi broj odgovora sa brojem praznina u tekstu, bez gubljenja unosa. */
@@ -538,6 +684,7 @@ export function QuizEditor({
     return current.filter(
       (question) =>
         question.prompt.trim() ||
+        (question.type === "text" && String(question.correct).trim()) ||
         (question.type !== "tf" && question.options.some((option) => option.trim())),
     );
   }
@@ -560,10 +707,9 @@ export function QuizEditor({
 
     if (result.questions.length === 0) return;
 
-    const imported: EditorQuestion[] = result.questions.map((question) => ({
-      ...question,
-      key: makeKey(),
-    }));
+    const imported = result.questions.map((question) =>
+      toEditorQuestion(question, makeKey()),
+    );
 
     if (mode === "replace") setAiNotice(null);
     setQuestions((current) =>
@@ -636,11 +782,14 @@ export function QuizEditor({
           question.type === "cloze" && !/_{2,}/.test(question.prompt)
             ? `${question.prompt.trim()} _____`
             : question.prompt.trim();
+        // Provjera iznad garantuje da su bodovi upisani.
+        const points = totalPointsOf(question) ?? undefined;
 
         if (question.type === "tf") {
           return {
             type: question.type,
             prompt,
+            points,
             options: [] as string[],
             correct: question.correct,
             pairs: [],
@@ -651,6 +800,7 @@ export function QuizEditor({
           return {
             type: question.type,
             prompt,
+            points,
             options: [] as string[],
             correct: true,
             pairs: (question.pairs ?? []).map((pair) => ({
@@ -660,9 +810,32 @@ export function QuizEditor({
           };
         }
 
+        if (question.type === "ordering") {
+          return {
+            type: question.type,
+            prompt,
+            points,
+            options: question.options.map((option) => option.trim()),
+            correct: identityOrder(question.options.length),
+            pairs: [],
+          };
+        }
+
+        if (question.type === "text") {
+          return {
+            type: question.type,
+            prompt,
+            points,
+            options: [] as string[],
+            correct: typeof question.correct === "string" ? question.correct.trim() : "",
+            pairs: [],
+          };
+        }
+
         return {
           type: question.type,
           prompt,
+          points,
           options: question.options.map((option) => option.trim()),
           correct: Array.isArray(question.correct)
             ? question.correct
@@ -763,10 +936,9 @@ export function QuizEditor({
       setTitle(result.draft.title);
       setLesson(result.draft.lesson);
       setQuestions(
-        result.draft.questions.map((question, index) => ({
-          ...question,
-          key: `ai-${index}-${makeKey()}`,
-        })),
+        result.draft.questions.map((question, index) =>
+          toEditorQuestion(question, `ai-${index}-${makeKey()}`),
+        ),
       );
       setError(null);
       setErrorKey(null);
@@ -795,13 +967,15 @@ export function QuizEditor({
 
   const reviewCount = questions.filter((question) => question.needsReview).length;
 
-  const totalPoints = questions.reduce((sum, question) => {
-    if (question.type === "matching") return sum + (question.pairs?.length ?? 0);
-    if (question.type === "cloze_multi" && Array.isArray(question.correct)) {
-      return sum + question.correct.length;
-    }
-    return sum + 1;
-  }, 0);
+  const totalPoints = questions.reduce(
+    (sum, question) => sum + (totalPointsOf(question) ?? 0),
+    0,
+  );
+  // Pisani odgovor traži više vremena od izbora među ponuđenim.
+  const estimatedMinutes = questions.reduce(
+    (sum, question) => sum + (question.type === "text" ? 3 : 0.8),
+    0,
+  );
 
   return (
     <div className="page-enter mx-auto max-w-3xl">
@@ -819,7 +993,7 @@ export function QuizEditor({
           <p className="mt-1 text-sm text-muted">
             {questions.length} {pluralBs(questions.length, "pitanje", "pitanja", "pitanja")} ·{" "}
             {totalPoints} {pluralBs(totalPoints, "bod", "boda", "bodova")} · oko{" "}
-            {Math.max(1, Math.ceil(questions.length * 0.8))} min
+            {Math.max(1, Math.ceil(estimatedMinutes))} min
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1182,7 +1356,8 @@ export function QuizEditor({
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="font-sans text-xs text-muted">
-          Bodovi se sabiraju: svaka praznina i svaki par nose po 1 bod
+          Zadano je 1 bod po pitanju, praznini, paru ili stavci. Bodove možeš
+          promijeniti ispod svakog pitanja.
         </p>
         <button
           type="button"
@@ -1391,6 +1566,8 @@ export function QuizEditor({
                   ? "Tekst hadisa sa prazninama: _____ (1) … _____ (2) …"
                   : question.type === "matching"
                     ? "Uputa, npr. Poveži arapski izraz s prijevodom."
+                    : question.type === "ordering"
+                      ? "Uputa, npr. Poredaj dijelove dove po redoslijedu."
                     : question.type === "cloze"
                       ? "Tekst sa _____ na mjestu praznine…"
                       : "Tekst pitanja…"
@@ -1458,10 +1635,6 @@ export function QuizEditor({
                   <p className="text-[0.72rem] font-semibold text-muted">
                     Parovi — učenik na testu ne vidi ovaj redoslijed desno
                   </p>
-                  <span className="font-data text-[0.7rem] text-muted">
-                    {(question.pairs ?? []).length}{" "}
-                    {(question.pairs ?? []).length === 1 ? "bod" : "boda"}
-                  </span>
                 </div>
                 <div className="space-y-2">
                   {(question.pairs ?? []).map((pair, pairIndex) => (
@@ -1531,6 +1704,97 @@ export function QuizEditor({
                     className="mt-2 text-xs font-semibold text-forest hover:text-forest-deep"
                   >
                     + Dodaj par
+                  </button>
+                ) : null}
+              </div>
+            ) : question.type === "text" ? (
+              <div className="mt-3">
+                <label htmlFor={`model-${question.key}`} className="label">
+                  Uzorni odgovor (vidi samo nastavnik)
+                </label>
+                <textarea
+                  id={`model-${question.key}`}
+                  value={typeof question.correct === "string" ? question.correct : ""}
+                  onChange={(event) =>
+                    updateQuestion(index, { ...question, correct: event.target.value })
+                  }
+                  rows={3}
+                  maxLength={MAX_TEXT_ANSWER_LENGTH}
+                  className="textarea"
+                  dir="auto"
+                  placeholder="Nije obavezno. Pomaže pri ocjenjivanju."
+                />
+              </div>
+            ) : question.type === "ordering" ? (
+              <div className="mt-3">
+                <p className="mb-2 text-[0.72rem] font-semibold text-muted">
+                  Stavke upiši tačnim redoslijedom. Učenik ih vidi izmiješane.
+                </p>
+                <div className="space-y-2">
+                  {question.options.map((item, itemIndex) => (
+                    <div key={itemIndex} className="flex items-center gap-2">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center border border-rule bg-paper font-data text-xs text-muted">
+                        {itemIndex + 1}
+                      </span>
+                      <input
+                        value={item}
+                        onChange={(event) =>
+                          setOrderingItems(
+                            index,
+                            question.options.map((value, i) =>
+                              i === itemIndex ? event.target.value : value,
+                            ),
+                          )
+                        }
+                        className="input"
+                        dir="auto"
+                        placeholder={`Stavka ${itemIndex + 1}`}
+                        aria-label={`Pitanje ${index + 1}, stavka ${itemIndex + 1}`}
+                      />
+                      <div className="flex flex-col">
+                        <button
+                          type="button"
+                          onClick={() => moveOrderingItem(index, itemIndex, -1)}
+                          disabled={itemIndex === 0}
+                          className="btn btn-ghost !min-h-7 !p-1"
+                          aria-label={`Pomjeri pitanje ${index + 1}, stavku ${itemIndex + 1}, gore`}
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveOrderingItem(index, itemIndex, 1)}
+                          disabled={itemIndex === question.options.length - 1}
+                          className="btn btn-ghost !min-h-7 !p-1"
+                          aria-label={`Pomjeri pitanje ${index + 1}, stavku ${itemIndex + 1}, dolje`}
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOrderingItems(
+                            index,
+                            question.options.filter((_, i) => i !== itemIndex),
+                          )
+                        }
+                        disabled={question.options.length <= 2}
+                        className="btn btn-ghost !min-h-7 !p-1 hover:text-pencil"
+                        aria-label={`Obriši pitanje ${index + 1}, stavku ${itemIndex + 1}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                {question.options.length < MAX_OPTIONS ? (
+                  <button
+                    type="button"
+                    onClick={() => setOrderingItems(index, [...question.options, ""])}
+                    className="mt-2 text-xs font-semibold text-forest hover:text-forest-deep"
+                  >
+                    + Dodaj stavku
                   </button>
                 ) : null}
               </div>
@@ -1679,6 +1943,21 @@ export function QuizEditor({
                 ) : null}
               </div>
             )}
+
+            <QuestionPoints
+              label={PART_POINTS_LABELS[question.type] ?? "Bodovi"}
+              ariaLabel={`${PART_POINTS_LABELS[question.type] ?? "Bodovi"}, pitanje ${index + 1}`}
+              value={question.unitPoints}
+              max={MAX_POINTS}
+              total={
+                PART_POINTS_LABELS[question.type]
+                  ? `Ukupno bodova: ${totalPointsOf(question) ?? "?"}`
+                  : undefined
+              }
+              onChange={(unitPoints) =>
+                updateQuestion(index, { ...question, unitPoints })
+              }
+            />
           </div>
         ))}
       </div>

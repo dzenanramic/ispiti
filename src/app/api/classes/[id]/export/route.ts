@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { db } from "@/db";
 import {
+  answers,
   attempts,
   classes,
   questions,
@@ -14,6 +15,7 @@ import { getSession } from "@/lib/auth";
 import { csvCell } from "@/lib/csv";
 import { formatDate, percent } from "@/lib/format";
 import { effectiveGrade, gradeFromPercent } from "@/lib/grade-scale";
+import { isTextPending } from "@/lib/text-answer";
 
 export async function GET(
   _request: NextRequest,
@@ -80,6 +82,7 @@ export async function GET(
     sessionIds.length > 0
       ? await db
           .select({
+            id: attempts.id,
             sessionId: attempts.sessionId,
             studentId: attempts.studentId,
             status: attempts.status,
@@ -89,6 +92,31 @@ export async function GET(
           .from(attempts)
           .where(inArray(attempts.sessionId, sessionIds))
       : [];
+
+  // Jedan upit za sve pisane odgovore predanih pokušaja.
+  const textRows =
+    sessionIds.length > 0
+      ? await db
+          .select({ attemptId: answers.attemptId, value: answers.value })
+          .from(answers)
+          .innerJoin(questions, eq(answers.questionId, questions.id))
+          .innerJoin(attempts, eq(answers.attemptId, attempts.id))
+          .where(
+            and(
+              inArray(attempts.sessionId, sessionIds),
+              eq(attempts.status, "submitted"),
+              eq(questions.type, "text"),
+            ),
+          )
+      : [];
+  const pendingByAttempt = new Map<string, number>();
+  for (const row of textRows) {
+    if (!isTextPending(row.value)) continue;
+    pendingByAttempt.set(row.attemptId, (pendingByAttempt.get(row.attemptId) ?? 0) + 1);
+  }
+  // Dodatna kolona (i legenda u zaglavlju) postoji samo kad nešto čeka, a
+  // kolone s brojevima ostaju čiste.
+  const anyPending = pendingByAttempt.size > 0;
 
   const gradedSessions = sessionRows.filter((session) =>
     attemptRows.some((attempt) => attempt.sessionId === session.id),
@@ -104,6 +132,7 @@ export async function GET(
     "Maksimum",
     "Procenat",
     "Ocjena",
+    ...(anyPending ? ["Čeka pregled (? = privremeno)"] : []),
   ];
 
   const lines = [header.map(csvCell).join(";")];
@@ -114,6 +143,7 @@ export async function GET(
     let totalScore = 0;
     let submittedMax = 0;
     let hasOverride = false;
+    let pending = 0;
 
     const sessionCells = gradedSessions.map((session) => {
       const attempt = attemptRows.find(
@@ -125,13 +155,17 @@ export async function GET(
       submittedMax += max;
       if (attempt.gradeOverride !== null) hasOverride = true;
       const grade = effectiveGrade(attempt.score, max, attempt.gradeOverride);
-      return `${attempt.score}/${max} (${grade}${attempt.gradeOverride !== null ? "*" : ""})`;
+      const cellPending = pendingByAttempt.get(attempt.id) ?? 0;
+      pending += cellPending;
+      return `${attempt.score}/${max} (${grade}${attempt.gradeOverride !== null ? "*" : ""}${cellPending > 0 ? "?" : ""})`;
     });
 
     const pct = submittedMax > 0 ? percent(totalScore, submittedMax) : null;
     const percentStr = pct !== null ? `${pct}%` : "—";
     const grade =
-      pct !== null ? `${gradeFromPercent(pct)}${hasOverride ? "*" : ""}` : "—";
+      pct !== null
+        ? `${gradeFromPercent(pct)}${hasOverride ? "*" : ""}${pending > 0 ? "?" : ""}`
+        : "—";
 
     lines.push(
       [
@@ -141,6 +175,7 @@ export async function GET(
         submittedMax,
         percentStr,
         grade,
+        ...(anyPending ? [pending] : []),
       ]
         .map(csvCell)
         .join(";"),

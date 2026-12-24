@@ -40,7 +40,13 @@ Bodovi iz svih testova se sabiraju u pregledu uspjeha odjeljenja. Ocjena se pred
     `(1)`, `(2)`… ostaju uz svoju prazninu; **1 bod po tačnoj praznini**).
   - povezivanje parova (učenik tapne stavku lijevo, pa njenu stavku desno;
     desna kolona je izmiješana; **1 bod po tačno spojenom paru**, pa pitanje sa
-    6 parova nosi 6 bodova).
+    6 parova nosi 6 bodova),
+  - redanje (učenik slaže izmiješane stavke po redoslijedu; **1 bod po stavci na
+    svom mjestu**),
+  - pisani odgovor (učenik kuca, a nastavnik boduje na stranici rezultata; dok
+    ne pregleda sve, rezultat i ocjena nose oznaku „čeka pregled").
+- Bodovi se mogu promijeniti za svako pitanje, npr. 3 boda po praznini. Bodovi su
+  cijeli brojevi, najviše 100 po pitanju.
 - Uvoz pitanja iz teksta po šablonu (vidi ispod).
 - AI uvoz: nastavnik ubaci `.docx`, `.txt` ili zalijepi tekst, a AI predloži
   do 50 pitanja po zadacima iz dokumenta i tačne odgovore; ako dokument ima
@@ -302,7 +308,7 @@ DATABASE_URL="<pooler-url>" npm run db:password -- profesor@skola.ba "nova-lozin
 - `quizzes` / `questions` — sadržaj kviza i razred kojem pripada; pitanja se ne mijenjaju ako je kviz korišten (historija ostaje tačna).
 - `sessions` — izvođenje kviza u odjeljenju; kod, status, tajmer, zaključan ulaz.
 - `attempts` — jedan pokušaj učenika u sesiji; token uređaja, token pokušaja, bodovi, razlog predaje (`student`/`time`/`left`/`closed`) i broj napuštanja stranice sa zadnjim vremenom.
-- `answers` — odgovor po pitanju, odmah ocijenjen.
+- `answers` — odgovor po pitanju, odmah ocijenjen; pisani odgovor čeka bodove nastavnika.
 - `grades` — ocjene po polugodištu; aplikacija ih trenutno ne koristi (upisuje ih samo demo seed).
 
 Kviz pripada jednom razredu, a sesija je jedno izvođenje tog kviza. Ako isti sadržaj treba i drugom razredu, kviz se duplikuje — time se pitanja mogu prilagoditi razredu, a historija ostaje jasna.
@@ -315,7 +321,7 @@ Kviz pripada jednom razredu, a sesija je jedno izvođenje tog kviza. Ako isti sa
 - **Napuštanje testa se detektuje, ne sprečava.** Preglednik ne može blokirati home dugme ni app switcher. Aplikacija sluša `visibilitychange` i `pagehide`, beleži napuštanje (vrijeme i broj) i predaje test kada se učenik vrati — i poslije reloada ili ponovnog otvaranja taba. Kratak poziv ili poruka takođe može predati test; zato je upozorenje prikazano prije i tokom testa. Split-screen, drugi telefon ili VPN ostaju zaobići; za pravu zaključanost potreban je kiosk režim (Android screen pinning/MDM, iOS Guided Access) ili native aplikacija.
 - **Kasni ulazak** je dozvoljen dok nastavnik ne zaključa ulaz ili ne istekne vrijeme. Učenik dobija preostalo vrijeme.
 - **Jedan pokušaj** po učeniku po sesiji. Nastavnik može poništiti pokušaj, osloboditi uređaj i ručno upisati bodove.
-- **Djelimični bodovi postoje** kod povezivanja (1 bod po tačno spojenom paru) i kod praznina iz više riječi (1 bod po tačnoj praznini). Ostali tipovi nose svoje bodove (podrazumijevano 1).
+- **Djelimični bodovi postoje** kod povezivanja (po paru), praznina (po praznini), redanja (po mjestu) i pisanih odgovora (daje ih nastavnik). Ostali tipovi pitanja su tačno ili netačno.
 - **Nema e-dnevnika**, roditeljskog portala ni sinhronizacije sa Google Classroomom.
 - **AI uvoz je opcioni i bez ključa ne radi.** Zahtijeva `DEEPSEEK_API_KEY`; dokument se šalje AI provajderu samo radi predloga i ne čuva na serveru (vidi „AI uvoz“ iznad).
 - **Nema emaila**: reset lozinke radi administrator preko CLI-ja ili nastavnik preko stranice **Nalog**. Promjena lozinke odjavljuje sve ostale uređaje.

@@ -113,7 +113,7 @@ describe("ključ povezivanja ne ide učeniku", () => {
 
     expect(JSON.stringify(shown.body)).not.toContain('"pairs"');
     expect(Object.keys(shown.question).sort()).toEqual(
-      ["id", "left", "options", "position", "prompt", "right", "type"],
+      ["id", "left", "options", "points", "position", "prompt", "right", "type"],
     );
     expect(shown.left).toEqual(PAIRS.map((pair) => pair.left));
     expect([...shown.right].sort()).toEqual(PAIRS.map((pair) => pair.right).sort());

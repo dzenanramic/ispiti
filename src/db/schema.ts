@@ -11,17 +11,25 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { StoredTextAnswer } from "../lib/text-answer";
 
-export type QuestionType = "tf" | "single" | "cloze" | "cloze_multi" | "matching";
+export type QuestionType =
+  | "tf"
+  | "single"
+  | "cloze"
+  | "cloze_multi"
+  | "matching"
+  | "ordering"
+  | "text";
 /**
  * `tf` → boolean; `single`/`cloze` → indeks opcije; `cloze_multi` → indeks iz
  * zajedničke banke za svaku prazninu, redom kojim se praznine pojavljuju;
  * `matching` → tačan odgovor se izvodi iz `pairs` (par i je par sa istim
  * indeksom), pa je `correct` za taj tip `true`.
  */
-export type CorrectValue = boolean | number | number[];
+export type CorrectValue = boolean | number | number[] | string;
 /** Odgovor učenika: boolean, indeks opcije ili niz indeksa (po praznini/paru). */
-export type AnswerValue = boolean | number | number[];
+export type AnswerValue = boolean | number | number[] | StoredTextAnswer;
 /** Par za povezivanje. */
 export type QuestionPair = { left: string; right: string };
 

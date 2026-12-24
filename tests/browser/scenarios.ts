@@ -249,6 +249,74 @@ const scenarios: Record<string, (run: Run) => Promise<void>> = {
     await page.getByRole("button", { name: "Arhiviraj kviz" }).waitFor({ state: "detached" });
   },
 
+  async "redanje i pisani odgovor: od editora do ocjene"(run) {
+    const closed = await createRoom("closed");
+    const teacher = await openConsole(run, closed);
+    await teacher.goto("/teacher/quizzes/new");
+    await teacher.locator("#title").fill("Redanje i pisani odgovor");
+    await teacher.locator("#classId").selectOption(closed.cls.id);
+
+    const items = ["لَقِيتَهُ", "دَعَاكَ", "عَطَسَ"];
+    await teacher.getByLabel("Tip pitanja 1").selectOption("ordering");
+    await teacher.getByLabel("Tekst pitanja 1").fill("Poredaj prava muslimana.");
+    while ((await teacher.getByLabel(/^Obriši pitanje 1, stavku/).count()) > items.length) {
+      await teacher.getByLabel(/^Obriši pitanje 1, stavku/).last().click();
+    }
+    for (const [index, item] of items.entries()) {
+      await teacher.getByLabel(`Pitanje 1, stavka ${index + 1}`).fill(item);
+    }
+    await teacher.getByRole("spinbutton").first().fill("2");
+
+    await teacher.getByRole("button", { name: "Dodaj pitanje" }).click();
+    await teacher.getByLabel("Tip pitanja 2").selectOption("text");
+    await teacher.getByLabel("Tekst pitanja 2").fill("Navedi hadis o ahlaku.");
+    await teacher.getByLabel(/Uzorni odgovor/).fill("TAJNI UZORNI ODGOVOR");
+    await teacher.getByRole("spinbutton").nth(1).fill("4");
+    await teacher.getByRole("button", { name: "Sačuvaj i otvori test" }).last().click();
+    await teacher.waitForURL(/\/teacher\/sessions\//);
+    const id = teacher.url().split("/").pop()!.split("?")[0]!;
+    const [session] = await db.select().from(sessions).where(eq(sessions.id, id));
+    const room = { ...closed, session: session! };
+
+    const { page } = await join(run, room);
+    const bodies: string[] = [];
+    page.on("response", async (response) => {
+      if (response.url().includes("/api/attempt/")) {
+        bodies.push(await response.text().catch(() => ""));
+      }
+    });
+    await teacher.getByRole("button", { name: "Počni test" }).click();
+    await submitButton(page).waitFor();
+    for (const item of items) {
+      await page.getByRole("group", { name: "Neraspoređene stavke" })
+        .getByRole("button", { name: item }).click();
+    }
+    // Predaja odmah poslije kucanja: ništa ne smije ostati neposlano.
+    const written = "Najbolji od vas je najljepšeg ahlaka.\nخُلُقُهُ";
+    await page.getByRole("textbox").fill(written);
+    await page.getByText("2/2 odgovoreno").waitFor();
+    await submitButton(page).click();
+    await heading(page, "Test je predan").waitFor();
+    await assertSubmitted(room, "student", 6);
+    assert.deepEqual((await answerRows(room))[1]!.value, { text: written, points: null });
+    assert.ok(bodies.length > 0);
+    assert.ok(!bodies.join("").includes("TAJNI UZORNI"), "uzorni odgovor ne smije do učenika");
+
+    await teacher.goto(`/teacher/sessions/${id}/results`);
+    await teacher.getByText("Čeka pregled: 1.", { exact: false }).first().waitFor();
+    if (process.env.BROWSER_TEST_SHOTS) {
+      await teacher.screenshot({ path: `${process.env.BROWSER_TEST_SHOTS}/rezultati.png`, fullPage: true });
+    }
+    const points = teacher.getByLabel(/^Bodovi za /);
+    await points.fill("5");
+    await points.press("Enter");
+    await teacher.getByText("Unesi cijeli broj od 0 do 4.").waitFor();
+    await points.fill("3");
+    await points.press("Enter");
+    await teacher.getByText("Svi pisani odgovori su pregledani.", { exact: false }).waitFor();
+    await assertSubmitted(room, "student", 9);
+  },
+
   async "uvoz: pitanje s greškom ostaje u polju"(run) {
     const room = await createRoom("closed");
     const page = await openConsole(run, room);

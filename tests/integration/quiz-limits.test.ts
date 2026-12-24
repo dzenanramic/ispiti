@@ -135,7 +135,7 @@ describe("AI predlog najveće veličine", () => {
     // Puni niz za praznine i za parove prolazi granicu rute.
     for (const row of rows.slice(0, 3)) {
       const correct =
-        row.type === "matching" ? row.pairs.map((_, i) => i) : row.correct;
+        row.type === "matching" ? row.pairs.map((_, i) => i) : (row.correct as number);
       const value = await asShown(body.token!, row, correct);
       expect((await answer(body.token!, row.id, value)).status).toBe(200);
     }

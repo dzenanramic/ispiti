@@ -25,8 +25,11 @@ import type { CSSProperties } from "react";
 import { clsx } from "clsx";
 import { MatchingPairs } from "@/components/MatchingPairs";
 import { MultiBlankHadith } from "@/components/MultiBlankHadith";
-import { formatDuration, pluralBs } from "@/lib/format";
+import { OrderingList } from "@/components/OrderingList";
+import { TextAnswer } from "@/components/TextAnswer";
+import { formatDuration, pluralBs, pointWord } from "@/lib/format";
 import { countBlanks, splitClozePrompt } from "@/lib/parse-questions";
+import type { AnswerValue, QuestionType } from "@/lib/types";
 
 type Phase =
   | "loading"
@@ -65,7 +68,9 @@ type JoinResponse = {
 
 type AttemptQuestion = {
   id: string;
-  type: "tf" | "single" | "cloze" | "cloze_multi" | "matching";
+  type: QuestionType;
+  /** Stariji odgovor servera ga nema. */
+  points?: number;
   prompt: string;
   options: string[];
   /** Samo za `matching`: lijeva kolona i (već izmiješana) desna. */
@@ -90,8 +95,35 @@ type AttemptResponse = {
   leftAt?: string | null;
 };
 
-type AnswerValue = boolean | number | number[];
 type SubmitReason = "student" | "time" | "left";
+
+/** Napisan odgovor se šalje kad učenik zastane, a najkasnije poslije ovoliko. */
+const TEXT_DEBOUNCE_MS = 800;
+const TEXT_MAX_WAIT_MS = 5000;
+/** Zahtjev koji visi ne smije blokirati red i predaju. */
+const SAVE_TIMEOUT_MS = 7000;
+
+async function postAnswer(
+  token: string,
+  questionId: string,
+  value: AnswerValue,
+): Promise<void> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), SAVE_TIMEOUT_MS);
+  try {
+    const response = await fetch(`/api/attempt/${token}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ questionId, value, indices: "displayed" }),
+      // Da započeto slanje preživi zatvaranje stranice.
+      keepalive: true,
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error("save");
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
 
 const ARABIC_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
@@ -213,9 +245,11 @@ function readDeviceToken(): string | null {
 
 function typeLabel(type: AttemptQuestion["type"]): string {
   if (type === "tf") return "Tačno / netačno";
-  if (type === "cloze_multi") return "Popuni hadiš";
+  if (type === "cloze_multi") return "Popuni hadis";
   if (type === "matching") return "Poveži parove";
   if (type === "cloze") return "Dopuni";
+  if (type === "ordering") return "Poredaj po redoslijedu";
+  if (type === "text") return "Napiši odgovor";
   return "Jedan odgovor";
 }
 
@@ -251,6 +285,10 @@ export function StudentApp({ code }: { code: string }) {
   const submittedRef = useRef(false);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingSaves = useRef(0);
+  /** Napisani odgovori koji čekaju pauzu u kucanju, po pitanju. */
+  const textTimers = useRef<
+    Map<string, { token: string; timer: number; since: number }>
+  >(new Map());
   const failedAnswers = useRef<Map<string, AnswerValue>>(new Map());
   const pendingLocal = useRef<Set<string>>(new Set());
   const answersRef = useRef<Record<string, AnswerValue>>({});
@@ -296,6 +334,14 @@ export function StudentApp({ code }: { code: string }) {
   const isAnswered = (question: AttemptQuestion): boolean => {
     if (!Object.prototype.hasOwnProperty.call(answers, question.id)) return false;
     const value = answers[question.id];
+    if (question.type === "text") {
+      return typeof value === "string" && value.trim() !== "";
+    }
+    if (question.type === "ordering") {
+      const count = question.options.length;
+      if (!Array.isArray(value) || count === 0) return false;
+      return value.length >= count && value.slice(0, count).every((i) => i >= 0);
+    }
     if (question.type === "matching") {
       const count = (question.left ?? []).length;
       if (!Array.isArray(value) || count === 0) return false;
@@ -332,39 +378,145 @@ export function StudentApp({ code }: { code: string }) {
     }
   }, [phase, remainingSeconds]);
 
-  const retrySaves = useCallback(
-    async (tokenOverride?: string | null) => {
-      const token = tokenOverride ?? attemptToken;
-      if (!token) return;
+  const settleSaveState = useCallback(() => {
+    if (pendingSaves.current > 0 || textTimers.current.size > 0) return;
+    setSaveState(failedAnswers.current.size > 0 ? "error" : "saved");
+  }, []);
 
-      setSaveState("saving");
-      for (const [questionId, value] of [...failedAnswers.current.entries()]) {
-        if (!failedAnswers.current.has(questionId)) continue; // pokušaj je gotov
-        // Ako je učenik u međuvremenu promijenio odgovor, ne šalji stari.
-        if (answersRef.current[questionId] !== value) {
-          failedAnswers.current.delete(questionId);
-          continue;
-        }
+  /**
+   * Jedini redovni put do servera. Zahtjevi idu jedan za drugim, pa stariji
+   * odgovor ne može stići poslije novijeg i prepisati ga.
+   */
+  const sendAnswer = useCallback(
+    (token: string, questionId: string, value: AnswerValue) => {
+      pendingSaves.current += 1;
+      queueRef.current = queueRef.current.then(async () => {
         try {
-          const response = await fetch(`/api/attempt/${token}/answer`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ questionId, value, indices: "displayed" }),
-          });
-          if (!response.ok) throw new Error("save");
+          // Zastarjelu vrijednost ne šalji: novija je već na redu.
+          if (answersRef.current[questionId] !== value) return;
+          await postAnswer(token, questionId, value);
           if (answersRef.current[questionId] === value) {
             failedAnswers.current.delete(questionId);
             pendingLocal.current.delete(questionId);
           }
         } catch {
-          // Ostaje u mapi za sljedeći pokušaj.
+          if (
+            hydratedTokenRef.current === token &&
+            answersRef.current[questionId] === value
+          ) {
+            failedAnswers.current.set(questionId, value);
+            pendingLocal.current.add(questionId);
+          }
+        } finally {
+          // Pokušaj je u međuvremenu poništen (404): ne oživljavaj ga.
+          if (hydratedTokenRef.current === token) {
+            writeLocalAnswers(token, answersRef.current, pendingLocal.current);
+            setUnsentCount(pendingLocal.current.size);
+          }
+          pendingSaves.current -= 1;
+          settleSaveState();
         }
-      }
-      writeLocalAnswers(token, answersRef.current, pendingLocal.current);
-      setUnsentCount(pendingLocal.current.size);
-      setSaveState(failedAnswers.current.size > 0 ? "error" : "saved");
+      });
     },
-    [attemptToken],
+    [settleSaveState],
+  );
+
+  /** Odmah stavi u red napisane odgovore koji čekaju pauzu u kucanju. */
+  const flushText = useCallback(
+    (onlyQuestionId?: string) => {
+      for (const [questionId, entry] of [...textTimers.current.entries()]) {
+        if (onlyQuestionId && questionId !== onlyQuestionId) continue;
+        window.clearTimeout(entry.timer);
+        textTimers.current.delete(questionId);
+        sendAnswer(entry.token, questionId, answersRef.current[questionId]);
+      }
+    },
+    [sendAnswer],
+  );
+
+  /** Svaki pritisak tipke odgađa slanje, ali ne duže od najvećeg čekanja. */
+  const scheduleText = useCallback(
+    (token: string, questionId: string) => {
+      const waiting = textTimers.current.get(questionId);
+      if (waiting) window.clearTimeout(waiting.timer);
+      const since = waiting?.since ?? Date.now();
+      const delay = Math.max(
+        0,
+        Math.min(TEXT_DEBOUNCE_MS, since + TEXT_MAX_WAIT_MS - Date.now()),
+      );
+      textTimers.current.set(questionId, {
+        token,
+        since,
+        timer: window.setTimeout(() => flushText(questionId), delay),
+      });
+    },
+    [flushText],
+  );
+
+  const cancelText = useCallback(() => {
+    for (const entry of textTimers.current.values()) {
+      window.clearTimeout(entry.timer);
+    }
+    textTimers.current.clear();
+  }, []);
+
+  /**
+   * Stranica se sakriva i možda se neće vratiti. Ako je red zauzet, napisani
+   * odgovori idu i mimo njega; red ih poslije šalje ponovo, redom.
+   */
+  const flushOnHide = useCallback(
+    (token: string) => {
+      const busy = pendingSaves.current > 0;
+      flushText();
+      if (!busy) return;
+      for (const questionId of pendingLocal.current) {
+        const value = answersRef.current[questionId];
+        if (typeof value !== "string") continue;
+        postAnswer(token, questionId, value).catch(() => {
+          // Ostaje u lokalnoj kopiji i šalje se ponovo.
+        });
+      }
+    },
+    [flushText],
+  );
+
+  const retrySaves = useCallback(
+    (tokenOverride?: string | null): Promise<void> => {
+      const token = tokenOverride ?? attemptToken;
+      if (!token) return Promise.resolve();
+
+      setSaveState("saving");
+      pendingSaves.current += 1;
+      // I ponovno slanje ide kroz red, da se ne utrkuje s novim odgovorima.
+      const run = queueRef.current.then(async () => {
+        for (const [questionId, value] of [...failedAnswers.current.entries()]) {
+          if (!failedAnswers.current.has(questionId)) continue; // pokušaj je gotov
+          // Ako je učenik u međuvremenu promijenio odgovor, ne šalji stari.
+          if (answersRef.current[questionId] !== value) {
+            failedAnswers.current.delete(questionId);
+            continue;
+          }
+          try {
+            await postAnswer(token, questionId, value);
+            if (answersRef.current[questionId] === value) {
+              failedAnswers.current.delete(questionId);
+              pendingLocal.current.delete(questionId);
+            }
+          } catch {
+            // Ostaje u mapi za sljedeći pokušaj.
+          }
+        }
+        if (hydratedTokenRef.current === token) {
+          writeLocalAnswers(token, answersRef.current, pendingLocal.current);
+          setUnsentCount(pendingLocal.current.size);
+        }
+        pendingSaves.current -= 1;
+        settleSaveState();
+      });
+      queueRef.current = run;
+      return run;
+    },
+    [attemptToken, settleSaveState],
   );
 
   /**
@@ -378,11 +530,12 @@ export function StudentApp({ code }: { code: string }) {
       pendingLocal.current = new Set(local?.pending);
       hydratedTokenRef.current = token;
     }
+    cancelText();
     failedAnswers.current.clear();
     if (pendingLocal.current.size === 0) clearLocalAnswers(token);
     clearLeft(token);
     setUnsentCount(pendingLocal.current.size);
-  }, []);
+  }, [cancelText]);
 
   const loadAttempt = useCallback(
     async (token: string) => {
@@ -398,6 +551,7 @@ export function StudentApp({ code }: { code: string }) {
           clearLocalAnswers(token);
           clearLeft(token);
           hydratedTokenRef.current = null;
+          cancelText();
           failedAnswers.current.clear();
           pendingLocal.current.clear();
           answersRef.current = {};
@@ -501,7 +655,7 @@ export function StudentApp({ code }: { code: string }) {
         if (phaseRef.current === "loading") setPhase("error");
       }
     },
-    [code, retrySaves, endAttempt],
+    [code, retrySaves, endAttempt, cancelText],
   );
 
   const refreshJoin = useCallback(async () => {
@@ -675,6 +829,7 @@ export function StudentApp({ code }: { code: string }) {
 
       window.localStorage.setItem(attemptStorageKey(code), data.token);
       hydratedTokenRef.current = null;
+      cancelText();
       failedAnswers.current.clear();
       pendingLocal.current.clear();
       answersRef.current = {};
@@ -704,44 +859,13 @@ export function StudentApp({ code }: { code: string }) {
     writeLocalAnswers(attemptToken, next, pendingLocal.current);
 
     setSaveState("saving");
-    pendingSaves.current += 1;
 
-    queueRef.current = queueRef.current.then(async () => {
-      try {
-        const response = await fetch(`/api/attempt/${attemptToken}/answer`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questionId: question.id, value, indices: "displayed" }),
-        });
-        if (!response.ok) throw new Error("save");
-        if (answersRef.current[question.id] === value) {
-          failedAnswers.current.delete(question.id);
-          pendingLocal.current.delete(question.id);
-        }
-      } catch {
-        if (
-          hydratedTokenRef.current === attemptToken &&
-          answersRef.current[question.id] === value
-        ) {
-          failedAnswers.current.set(question.id, value);
-          pendingLocal.current.add(question.id);
-        }
-      } finally {
-        // Pokušaj je u međuvremenu poništen (404): ne oživljavaj ga.
-        if (hydratedTokenRef.current === attemptToken) {
-          writeLocalAnswers(
-            attemptToken,
-            answersRef.current,
-            pendingLocal.current,
-          );
-          setUnsentCount(pendingLocal.current.size);
-        }
-        pendingSaves.current -= 1;
-        if (pendingSaves.current === 0) {
-          setSaveState(failedAnswers.current.size > 0 ? "error" : "saved");
-        }
-      }
-    });
+    if (question.type !== "text") {
+      sendAnswer(attemptToken, question.id, value);
+      return;
+    }
+
+    scheduleText(attemptToken, question.id);
   }
 
   const submit = useCallback(
@@ -786,6 +910,7 @@ export function StudentApp({ code }: { code: string }) {
       try {
         // Sačekaj da svi odgovori iz reda stignu, pa još jednom pošalji
         // one koji su pali. Predaja ne smije zaključati test prije njih.
+        flushText();
         await queueRef.current;
         if (failedAnswers.current.size > 0) {
           await retrySaves(attemptToken);
@@ -822,8 +947,14 @@ export function StudentApp({ code }: { code: string }) {
         return false;
       }
     },
-    [attemptToken, retrySaves, endAttempt],
+    [attemptToken, retrySaves, endAttempt, flushText],
   );
+
+  // Pred istek pošalji napisano, da ne čeka pauzu u kucanju.
+  useEffect(() => {
+    if (phase !== "active" || remainingSeconds === null) return;
+    if (remainingSeconds <= 1) flushText();
+  }, [phase, remainingSeconds, flushText]);
 
   // Automatska predaja kad istekne vrijeme.
   useEffect(() => {
@@ -908,10 +1039,15 @@ export function StudentApp({ code }: { code: string }) {
     };
 
     const onVisibility = () => {
-      if (document.visibilityState === "hidden") noteLeave();
-      else noteReturn();
+      if (document.visibilityState === "hidden") {
+        flushOnHide(attemptToken);
+        noteLeave();
+      } else noteReturn();
     };
-    const onPageHide = () => noteLeave();
+    const onPageHide = () => {
+      flushOnHide(attemptToken);
+      noteLeave();
+    };
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) noteReturn();
     };
@@ -930,7 +1066,7 @@ export function StudentApp({ code }: { code: string }) {
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("focus", onFocus);
     };
-  }, [phase, attemptToken, submit]);
+  }, [phase, attemptToken, submit, flushOnHide]);
 
   const filteredStudents = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase("bs");
@@ -1308,8 +1444,11 @@ export function StudentApp({ code }: { code: string }) {
                         <span className="text-[0.7rem] text-muted">
                           Pitanje {index + 1} od {questions.length}
                         </span>
-                        <span className="text-[0.7rem] text-muted">
+                        <span className="text-right text-[0.7rem] text-muted">
                           {typeLabel(question.type)}
+                          {typeof question.points === "number"
+                            ? ` · ${question.points} ${pointWord(question.points)}`
+                            : null}
                         </span>
                       </div>
 
@@ -1371,6 +1510,7 @@ export function StudentApp({ code }: { code: string }) {
                         </p>
                       ) : (
                         <p
+                          id={`prompt-${question.id}`}
                           className={clsx(
                             "font-reading mt-2 text-[1.05rem] leading-relaxed",
                             arabic && "font-arabic text-[17px]",
@@ -1381,8 +1521,26 @@ export function StudentApp({ code }: { code: string }) {
                         </p>
                       )}
 
+                      {question.type === "ordering" ? (
+                        <OrderingList
+                          options={question.options}
+                          value={Array.isArray(value) ? value : []}
+                          onChange={(next) => saveAnswer(question, next)}
+                        />
+                      ) : question.type === "text" ? (
+                        <TextAnswer
+                          labelledBy={`prompt-${question.id}`}
+                          value={typeof value === "string" ? value : ""}
+                          readOnly={submitting}
+                          onChange={(next) => saveAnswer(question, next)}
+                          onBlur={() => flushText(question.id)}
+                        />
+                      ) : null}
+
                       {question.type === "cloze_multi" ||
-                      question.type === "matching" ? null : (
+                      question.type === "matching" ||
+                      question.type === "ordering" ||
+                      question.type === "text" ? null : (
                       <div className="mt-3">
                         {question.type === "tf" ? (
                           <div className="grid grid-cols-2 gap-2">
@@ -1501,7 +1659,10 @@ export function StudentApp({ code }: { code: string }) {
                 {saveState === "error" ? (
                   <button
                     type="button"
-                    onClick={() => void retrySaves()}
+                    onClick={() => {
+                      flushText();
+                      void retrySaves();
+                    }}
                     className="inline-flex items-center gap-1 font-semibold text-forest"
                   >
                     <RotateCw className="h-3 w-3" /> Pokušaj ponovo
