@@ -1,17 +1,21 @@
-/** Jedini izvor ograničenja za kviz: AI uvoz, editor, čuvanje i odgovori. */
-export const MAX_QUESTIONS = 30;
+/**
+ * Granice kviza na jednom mjestu: koriste ih AI uvoz, šablonski uvoz, editor,
+ * čuvanje i studentska ruta. Fajl nema uvoza, pa radi i na klijentu i na serveru.
+ *
+ * Granice čuvanja ne smanjivati: postojeći kviz se više ne bi mogao urediti.
+ */
+export const MAX_QUESTIONS = 50;
+/** Opcije odnosno riječi u banci jednog pitanja. */
 export const MAX_OPTIONS = 12;
 export const MAX_PAIRS = 8;
-export const MAX_BLANKS = 12;
-export const MAX_PROMPT_CHARS = 2000;
-export const MAX_OPTION_CHARS = 200;
-export const MAX_PAIR_CHARS = 300;
 
-/** Ukupna veličina svih fajlova u jednom AI uvozu. */
-export const MAX_UPLOAD_TOTAL_BYTES = 3.5 * 1024 * 1024;
-export const MAX_UPLOAD_FILES = 10;
+export const MAX_TITLE_LENGTH = 160;
+export const MAX_LESSON_LENGTH = 200;
+export const MAX_PROMPT_LENGTH = 2000;
+export const MAX_OPTION_LENGTH = 200;
+export const MAX_PAIR_SIDE_LENGTH = 300;
 
-/** Slovo opcije: 0 → A, 1 → B … */
+/** Slovna oznaka opcije: 0 → A, 1 → B, … */
 export function optionLetter(index: number): string {
-  return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : "?";
+  return String.fromCharCode(65 + index);
 }

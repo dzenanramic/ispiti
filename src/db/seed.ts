@@ -5,6 +5,7 @@ config({ path: ".env.local" });
 config();
 
 import { eq } from "drizzle-orm";
+import { checkSeedTarget } from "../lib/seed-guard";
 
 async function main() {
   // Demo seed nikad tiho u produkciji: poznati demo kredencijali + TEST22
@@ -32,6 +33,13 @@ async function main() {
       );
     }
   }
+
+  // Mora ostati prije uvoza klijenta: ništa ne smije doći do udaljene baze.
+  const host = checkSeedTarget(
+    process.env.DATABASE_URL,
+    process.env.ISPITI_ALLOW_REMOTE_SEED === "true",
+  );
+  console.log(`Ciljna baza: host ${host}`);
 
   const { db, client } = await import("./index");
   const schema = await import("./schema");

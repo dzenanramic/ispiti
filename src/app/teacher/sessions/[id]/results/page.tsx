@@ -18,16 +18,12 @@ import { GRADE_SCALE_LABEL, effectiveGrade, autoGrade } from "@/lib/grade-scale"
 import { Banner, PageHeader, StatRow } from "@/components/ui";
 import { formatDateTime, percent, pointWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
-import { MAX_OPTIONS } from "@/lib/quiz-limits";
+import { optionLetter } from "@/lib/quiz-limits";
 import type { QuestionPair } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Rezultati" };
-
-const LETTERS = Array.from({ length: MAX_OPTIONS }, (_, i) =>
-  String.fromCharCode(65 + i),
-);
 
 function answerLabel(
   question: { type: string; options: string[]; pairs?: QuestionPair[] },
@@ -47,7 +43,17 @@ function answerLabel(
     return `${filled}/${value.length}`;
   }
   const index = Number(value);
-  return LETTERS[index] ?? "?";
+  return question.options[index] === undefined ? "?" : optionLetter(index);
+}
+
+/** Kod povezivanja ključ je implicitan u parovima: lijevi `i` ide uz desni `i`. */
+function correctValue(question: {
+  type: string;
+  correct: unknown;
+  pairs: QuestionPair[];
+}): unknown {
+  if (question.type !== "matching") return question.correct;
+  return question.pairs.map((_, index) => index);
 }
 
 function answerTitle(
@@ -360,7 +366,7 @@ export default async function ResultsPage({
                                 <span className="font-semibold text-ink">
                                   Tačan odgovor:
                                 </span>{" "}
-                                {answerTitle(question, question.correct)}
+                                {answerTitle(question, correctValue(question))}
                               </p>
                               <p className="mt-1 text-muted">
                                 {answer.isCorrect ? "Tačno" : "Netačno"} ·{" "}
@@ -416,11 +422,7 @@ export default async function ResultsPage({
                   <td key={question.id} className="px-1.5 py-2.5 text-center">
                     <span
                       className="inline-flex items-center gap-0.5 font-semibold text-forest-deep"
-                      title={
-                        question.type === "matching"
-                          ? "Svi parovi povezani tačno"
-                          : answerTitle(question, question.correct)
-                      }
+                      title={answerTitle(question, correctValue(question))}
                     >
                       {question.type === "tf" ? null : (
                         <Check className="h-3 w-3" />

@@ -6,82 +6,64 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
 import { classes, questions, quizzes, sessions } from "@/db/schema";
+import { MAX_DURATION_SECONDS, MIN_DURATION_SECONDS } from "@/lib/durations";
 import { requireUser } from "@/lib/guard";
 import { countBlanks } from "@/lib/parse-questions";
 import {
-  MAX_BLANKS,
-  MAX_OPTION_CHARS,
+  MAX_LESSON_LENGTH,
+  MAX_OPTION_LENGTH,
   MAX_OPTIONS,
-  MAX_PAIR_CHARS,
+  MAX_PAIR_SIDE_LENGTH,
   MAX_PAIRS,
-  MAX_PROMPT_CHARS,
+  MAX_PROMPT_LENGTH,
   MAX_QUESTIONS,
+  MAX_TITLE_LENGTH,
 } from "@/lib/quiz-limits";
 import { createLobbySession } from "@/lib/session-create";
 import type { QuizSaveInput, QuestionPair } from "@/lib/types";
+
+// Poruke uz pitanje počinju malim slovom: `issueMessage` ispred dodaje „Pitanje N:".
+const UNRESOLVED_ERROR = "označi tačan odgovor.";
+
+const pairSide = z
+  .string()
+  .trim()
+  .max(
+    MAX_PAIR_SIDE_LENGTH,
+    `stavka za povezivanje je duža od ${MAX_PAIR_SIDE_LENGTH} znakova.`,
+  );
 
 const questionSchema = z.object({
   type: z.enum(["tf", "single", "cloze", "cloze_multi", "matching"]),
   prompt: z
     .string()
     .trim()
-    .min(3, "Tekst pitanja je prekratak.")
-    .max(
-      MAX_PROMPT_CHARS,
-      `Tekst pitanja može imati najviše ${MAX_PROMPT_CHARS} znakova.`,
-    ),
+    .min(3, "tekst pitanja je prekratak.")
+    .max(MAX_PROMPT_LENGTH, `tekst pitanja je duži od ${MAX_PROMPT_LENGTH} znakova.`),
   options: z
     .array(
       z
         .string()
         .trim()
-        .min(1, "Opcija ne smije biti prazna.")
-        .max(
-          MAX_OPTION_CHARS,
-          `Opcija može imati najviše ${MAX_OPTION_CHARS} znakova.`,
-        ),
+        .min(1, "popuni sve opcije ili obriši praznu.")
+        .max(MAX_OPTION_LENGTH, `opcija je duža od ${MAX_OPTION_LENGTH} znakova.`),
     )
-    .max(MAX_OPTIONS, `Najviše ${MAX_OPTIONS} opcija.`),
-  // -1 je neriješen odgovor iz AI uvoza koji nastavnik mora popuniti.
-  correct: z.union(
-    [
-      z.boolean(),
-      z.number().int().min(0, "Označi tačan odgovor."),
-      z
-        .array(z.number().int().min(0, "Popuni tačnu riječ za svaku prazninu."))
-        .max(MAX_BLANKS, `Najviše ${MAX_BLANKS} praznina.`),
-    ],
-    { error: "Označi tačan odgovor." },
-  ),
+    // Isto što dozvoljavaju editor i AI uvoz: banka riječi za hadis mora moći
+    // da se sačuva bez ručnog skraćivanja.
+    .max(MAX_OPTIONS, `najviše opcija po pitanju: ${MAX_OPTIONS}.`),
+  // -1 (neriješen odgovor iz AI uvoza) se odbija; `needsReview` se odbacuje.
+  correct: z.union([
+    z.boolean(),
+    z.number().int().min(0, UNRESOLVED_ERROR),
+    // Broj praznina provjerava `cleanQuestions`: greška `.max()` unutar unije
+    // postaje samo „Invalid input".
+    z.array(z.number().int().min(0, UNRESOLVED_ERROR)),
+  ]),
   pairs: z
-    .array(
-      z.object({
-        left: pairSideSchema(),
-        right: pairSideSchema(),
-      }),
-    )
-    .max(MAX_PAIRS, `Najviše ${MAX_PAIRS} parova za povezivanje.`)
+    .array(z.object({ left: pairSide, right: pairSide }))
+    .max(MAX_PAIRS, `najviše parova za povezivanje: ${MAX_PAIRS}.`)
     .optional(),
 });
-
-function pairSideSchema() {
-  return z
-    .string()
-    .trim()
-    .max(
-      MAX_PAIR_CHARS,
-      `Stavka para može imati najviše ${MAX_PAIR_CHARS} znakova.`,
-    );
-}
-
-/** Poruka o grešci sa brojem pitanja, ako se greška odnosi na pitanje. */
-function issueMessage(issue: z.core.$ZodIssue | undefined): string {
-  if (!issue) return "Neispravan unos.";
-  const [field, index] = issue.path;
-  return field === "questions" && typeof index === "number"
-    ? `Pitanje ${index + 1}: ${issue.message}`
-    : issue.message;
-}
 
 const quizSchema = z.object({
   id: z.string().uuid().optional(),
@@ -90,15 +72,28 @@ const quizSchema = z.object({
     .string()
     .trim()
     .min(3, "Naziv kviza je prekratak.")
-    .max(160, "Naziv kviza je predug."),
-  lesson: z.string().trim().max(200, "Naziv lekcije je predug."),
+    .max(MAX_TITLE_LENGTH, `Naziv kviza je duži od ${MAX_TITLE_LENGTH} znakova.`),
+  lesson: z
+    .string()
+    .trim()
+    .max(MAX_LESSON_LENGTH, `Naziv lekcije je duži od ${MAX_LESSON_LENGTH} znakova.`),
   questions: z
     .array(questionSchema)
     .min(1, "Dodaj najmanje jedno pitanje.")
     .max(MAX_QUESTIONS, `Kviz može imati najviše ${MAX_QUESTIONS} pitanja.`),
   start: z.boolean().optional(),
-  durationSeconds: z.number().int().min(120).max(900).optional(),
+  durationSeconds: z.number().int().min(MIN_DURATION_SECONDS).max(MAX_DURATION_SECONDS).optional(),
 });
+
+/** Prva greška šeme; ako je unutar pitanja, imenuje ga. */
+function issueMessage(issue: z.core.$ZodIssue | undefined): string {
+  if (!issue) return "Neispravan unos.";
+  const [field, index] = issue.path;
+  if (field === "questions" && typeof index === "number") {
+    return `Pitanje ${index + 1}: ${issue.message}`;
+  }
+  return issue.message;
+}
 
 export type SaveQuizResult =
   | { ok: true; id: string; sessionId?: string; sessionError?: string }
@@ -149,12 +144,6 @@ function cleanQuestions(input: QuizSaveInput["questions"]): {
       if (pairs.length < 2) {
         return { questions: [], error: `${label}: povezivanje traži najmanje dva para.` };
       }
-      if (pairs.length > MAX_PAIRS) {
-        return {
-          questions: [],
-          error: `${label}: najviše ${MAX_PAIRS} parova za povezivanje.`,
-        };
-      }
       if (pairs.some((pair) => !pair.left || !pair.right)) {
         return { questions: [], error: `${label}: popuni obje strane svakog para.` };
       }
@@ -182,11 +171,6 @@ function cleanQuestions(input: QuizSaveInput["questions"]): {
     if (options.length < 2) {
       return { questions: [], error: `${label}: potrebne su najmanje dvije opcije.` };
     }
-    // Dozvoljeno isto što i u editoru i u AI uvozu: banka riječi za hadis
-    // (npr. 8 riječi) mora moći da se sačuva bez ručnog skraćivanja.
-    if (options.length > MAX_OPTIONS) {
-      return { questions: [], error: `${label}: najviše ${MAX_OPTIONS} opcija.` };
-    }
     const unique = new Set(options.map((option) => option.toLocaleLowerCase("bs")));
     if (unique.size !== options.length) {
       return { questions: [], error: `${label}: opcije se ponavljaju.` };
@@ -199,6 +183,9 @@ function cleanQuestions(input: QuizSaveInput["questions"]): {
           questions: [],
           error: `${label}: tekst hadisa treba najmanje dvije praznine (_____).`,
         };
+      }
+      if (blanks > MAX_OPTIONS) {
+        return { questions: [], error: `${label}: najviše praznina po pitanju: ${MAX_OPTIONS}.` };
       }
       if (!Array.isArray(raw.correct)) {
         return { questions: [], error: `${label}: nedostaje tačna riječ za praznine.` };
@@ -431,7 +418,7 @@ export async function duplicateQuizAction(quizId: string): Promise<void> {
       .values({
         teacherId: user.id,
         classId: quiz.classId,
-        title: `${quiz.title} (kopija)`.slice(0, 160),
+        title: `${quiz.title} (kopija)`.slice(0, MAX_TITLE_LENGTH),
         lesson: quiz.lesson,
       })
       .returning();

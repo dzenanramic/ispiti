@@ -11,17 +11,21 @@ import {
   normalizeBlankMarkers,
 } from "@/lib/parse-questions";
 import {
-  MAX_BLANKS,
-  MAX_OPTION_CHARS,
+  MAX_LESSON_LENGTH,
+  MAX_OPTION_LENGTH,
   MAX_OPTIONS,
-  MAX_PAIR_CHARS,
+  MAX_PAIR_SIDE_LENGTH,
   MAX_PAIRS,
-  MAX_PROMPT_CHARS,
+  MAX_PROMPT_LENGTH,
   MAX_QUESTIONS,
+  MAX_TITLE_LENGTH,
 } from "@/lib/quiz-limits";
 import type { QuestionInput, QuestionPair } from "@/lib/types";
 
 const MAX_SOURCE_CHARS = 60_000;
+// Dovoljno za MAX_QUESTIONS pitanja i sa dugim arapskim tekstovima; plaća se
+// samo potrošeno.
+const MAX_OUTPUT_TOKENS = 32_000;
 
 /** Opis preskočenog zadatka se skraćuje samo radi prikaza. */
 const TASK_LABEL_CHARS = 80;
@@ -98,10 +102,6 @@ function resolveOptionIndex(correct: unknown, options: string[]): number | null 
     const trimmed = correct.trim();
     if (!trimmed) return null;
 
-    // Tekst opcije ima prednost: kod opcija „2", „3", „4" odgovor „3" je tekst.
-    const exact = options.findIndex((option) => option.trim() === trimmed);
-    if (exact >= 0) return exact;
-
     const letter = trimmed.replace(/[).:\s]/g, "").toUpperCase();
     if (letter.length === 1) {
       const index = letter.charCodeAt(0) - 65;
@@ -110,6 +110,9 @@ function resolveOptionIndex(correct: unknown, options: string[]): number | null 
 
     const numeric = Number(trimmed);
     if (Number.isInteger(numeric)) return resolveOptionIndex(numeric, options);
+
+    const exact = options.findIndex((option) => option.trim() === trimmed);
+    if (exact >= 0) return exact;
 
     // Bez harakata samo ako je jednoznačno; inače nastavnik bira.
     const loose = options.flatMap((option, index) =>
@@ -121,6 +124,21 @@ function resolveOptionIndex(correct: unknown, options: string[]): number | null 
   }
 
   return null;
+}
+
+/**
+ * Tekst odgovora (npr. „3") je protumačen kao redni broj ili slovo, a isti je
+ * tekst druge opcije: izbor se ne mijenja, ali ga nastavnik treba provjeriti.
+ */
+function isAmbiguousAnswer(
+  answer: unknown,
+  options: string[],
+  index: number | null,
+): boolean {
+  if (typeof answer !== "string" || index === null || index < 0) return false;
+  const text = duplicateTextKey(answer);
+  const matches = (option: string) => duplicateTextKey(option) === text;
+  return options.some(matches) && !matches(options[index] ?? "");
 }
 
 function resolveTf(correct: unknown): boolean | null {
@@ -376,12 +394,12 @@ function cleanQuestion(
     flagged: boolean,
   ): QuestionInput => {
     const tooLong =
-      question.prompt.length > MAX_PROMPT_CHARS ||
-      question.options.some((option) => option.length > MAX_OPTION_CHARS) ||
+      question.prompt.length > MAX_PROMPT_LENGTH ||
+      question.options.some((option) => option.length > MAX_OPTION_LENGTH) ||
       (question.pairs ?? []).some(
         (pair) =>
-          pair.left.length > MAX_PAIR_CHARS ||
-          pair.right.length > MAX_PAIR_CHARS,
+          pair.left.length > MAX_PAIR_SIDE_LENGTH ||
+          pair.right.length > MAX_PAIR_SIDE_LENGTH,
       );
     return flagged || tooLong ? { ...question, needsReview: true } : question;
   };
@@ -428,6 +446,9 @@ function cleanQuestion(
     const resolved = answersRaw.map((answer) =>
       resolveOptionIndex(answer, options),
     );
+    if (resolved.some((index, i) => isAmbiguousAnswer(answersRaw[i], options, index))) {
+      review = true;
+    }
     // Ne pogađaj koja riječ ide u koju prazninu: ako broj odgovora ne prati
     // praznine, neki nije prepoznat ili se ista riječ ponavlja, sve ostaje
     // prazno (-1) da nastavnik popuni.
@@ -438,7 +459,7 @@ function cleanQuestion(
     let answers = complete
       ? (resolved as number[])
       : Array.from({ length: blanks }, () => -1);
-    if (!complete || blanks > MAX_BLANKS) review = true;
+    if (!complete || blanks > MAX_OPTIONS) review = true;
 
     if (options.length > MAX_OPTIONS) {
       const trimmed = trimOptions(
@@ -455,7 +476,7 @@ function cleanQuestion(
   }
 
   let correct = resolveOptionIndex(raw.correct, options) ?? -1;
-  if (correct < 0) review = true;
+  if (correct < 0 || isAmbiguousAnswer(raw.correct, options, correct)) review = true;
 
   if (raw.type === "single") {
     const keys = options.map(duplicateTextKey);
@@ -561,8 +582,8 @@ export function buildDraft(
 
   return {
     draft: {
-      title: parsed.data.title?.trim().slice(0, 160) || "Kviz iz dokumenta",
-      lesson: parsed.data.lesson?.trim().slice(0, 200) || "",
+      title: parsed.data.title?.trim().slice(0, MAX_TITLE_LENGTH) || "Kviz iz dokumenta",
+      lesson: parsed.data.lesson?.trim().slice(0, MAX_LESSON_LENGTH) || "",
       questions,
     },
     skippedTasks,
@@ -629,8 +650,8 @@ TIPOVI I OPCIJE:
 - Netačna riječ nikad ne smije biti riječ koja bi ispravno popunila prazninu.
 - Za "single" i "cloze" daj 3 do 4 opcije. "cloze" mora sadržavati prazninu _____.
 - "correct" je za "tf" boolean, a za "single" i "cloze" indeks tačne opcije od 0.
-- Dužine: pitanje do ${MAX_PROMPT_CHARS} znakova, opcija do ${MAX_OPTION_CHARS},
-  strana para do ${MAX_PAIR_CHARS}. Tekst iz dokumenta nikad ne skraćuj.
+- Dužine: pitanje do ${MAX_PROMPT_LENGTH} znakova, opcija do ${MAX_OPTION_LENGTH},
+  strana para do ${MAX_PAIR_SIDE_LENGTH}. Tekst iz dokumenta nikad ne skraćuj.
 
 ARAPSKI TEKST:
 - Jezik pitanja je bosanski. Arapski prepiši slovo po slovo sa harakatima,
@@ -658,7 +679,7 @@ zajedničkom bankom riječi:
 - "prompt" je cijeli tekst kako stoji u dokumentu, sa _____ na svakom mjestu
   praznine i oznakom (n) odmah iza nje. Ne skraćuj ga trotačkom.
 - "options" je banka riječi: tačne i netačne zajedno, najviše ${MAX_OPTIONS}.
-  Jedno pitanje ima najviše ${MAX_BLANKS} praznina; duži tekst podijeli na više pitanja.
+  Jedno pitanje ima najviše ${MAX_OPTIONS} praznina; duži tekst podijeli na više pitanja.
 - "correct" je niz indeksa iz "options" za prazninu 1, 2, … redom. Ista riječ se
   ne smije ponoviti.
 - Biraj riječ koja prazninu ispunjava i gramatički i po značenju, a ne riječ
@@ -754,7 +775,7 @@ async function callDeepSeekOnce(
         ],
         response_format: { type: "json_object" },
         temperature: 0.2,
-        max_tokens: 8000,
+        max_tokens: MAX_OUTPUT_TOKENS,
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       }),
       signal: AbortSignal.timeout(90_000),
@@ -863,7 +884,7 @@ async function callDeepSeek(
     apiKey,
     baseUrl,
     model,
-    `${text}\n\nNapomena: vrati samo JSON, bez opisa postupka i bez markdowna.`,
+    `${text}\n\nNapomena: vrati samo JSON (najviše ${MAX_QUESTIONS} pitanja), bez opisa postupka i bez markdowna.`,
   );
   logAttempt(_sourceName, model, 3, second);
   const secondResult = read(second);

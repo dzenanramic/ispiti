@@ -5,17 +5,19 @@ import { db } from "@/db";
 import { answers, attempts, questions, sessions } from "@/db/schema";
 import { jsonError } from "@/lib/attempts";
 import { earnedPoints, isFullyCorrect } from "@/lib/grading";
+import { matchingOrder, toStoredIndices } from "@/lib/matching-key";
 import { countBlanks } from "@/lib/parse-questions";
-import { MAX_BLANKS, MAX_PAIRS } from "@/lib/quiz-limits";
+import { MAX_OPTIONS, MAX_PAIRS } from "@/lib/quiz-limits";
 
 const bodySchema = z.object({
   questionId: z.string().uuid(),
   value: z.union([
     z.boolean(),
     z.number().int(),
-    // Praznine ili parovi, zavisno od tipa pitanja.
-    z.array(z.number().int().min(-1)).max(Math.max(MAX_BLANKS, MAX_PAIRS)),
+    z.array(z.number().int().min(-1)).max(Math.max(MAX_OPTIONS, MAX_PAIRS)),
   ]),
+  // Povezivanje: oznaka da su indeksi prikazani (izmiješana desna kolona).
+  indices: z.literal("displayed").optional(),
 });
 
 export async function POST(
@@ -27,110 +29,135 @@ export async function POST(
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) return jsonError("Neispravan odgovor.");
 
-  const [row] = await db
-    .select({
-      attemptId: attempts.id,
-      attemptStatus: attempts.status,
-      sessionStatus: sessions.status,
-      endsAt: sessions.endsAt,
-      quizId: sessions.quizId,
-    })
-    .from(attempts)
-    .innerJoin(sessions, eq(attempts.sessionId, sessions.id))
-    .where(eq(attempts.token, token))
-    .limit(1);
+  // Provjera stanja i upis idu u istoj transakciji: bez zaključanog reda
+  // odgovor može proći provjeru pa biti upisan nakon što je test bodovan.
+  return db.transaction(async (tx) => {
+    // Zaključava se samo pokušaj. Dok ga zatvaranje boduje, ovdje se čeka i
+    // nakon toga čita novo stanje reda.
+    const [attempt] = await tx
+      .select({ id: attempts.id, status: attempts.status, sessionId: attempts.sessionId })
+      .from(attempts)
+      .where(eq(attempts.token, token))
+      .limit(1)
+      .for("share");
 
-  if (!row) return jsonError("Test nije pronađen.", 404);
-  if (row.attemptStatus === "submitted") return jsonError("Test je već predan.", 409);
-  if (row.sessionStatus !== "active") return jsonError("Test nije u toku.", 409);
-  if (row.endsAt && row.endsAt.getTime() + 10000 < Date.now()) {
-    return jsonError("Vrijeme je isteklo.", 409);
-  }
+    if (!attempt) return jsonError("Test nije pronađen.", 404);
+    if (attempt.status === "submitted") return jsonError("Test je već predan.", 409);
 
-  const [question] = await db
-    .select({
-      id: questions.id,
-      type: questions.type,
-      prompt: questions.prompt,
-      options: questions.options,
-      correct: questions.correct,
-      pairs: questions.pairs,
-      points: questions.points,
-    })
-    .from(questions)
-    .where(and(eq(questions.id, parsed.data.questionId), eq(questions.quizId, row.quizId)))
-    .limit(1);
+    // Poseban upit nakon zaključavanja, da vidi i upravo zatvorenu sesiju.
+    const [session] = await tx
+      .select({
+        status: sessions.status,
+        endsAt: sessions.endsAt,
+        quizId: sessions.quizId,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, attempt.sessionId))
+      .limit(1);
 
-  if (!question) return jsonError("Pitanje nije pronađeno.", 404);
+    if (!session) return jsonError("Test nije pronađen.", 404);
+    if (session.status !== "active") return jsonError("Test nije u toku.", 409);
+    if (session.endsAt && session.endsAt.getTime() + 10000 < Date.now()) {
+      return jsonError("Vrijeme je isteklo.", 409);
+    }
 
-  if (question.type === "tf") {
-    if (typeof parsed.data.value !== "boolean") {
-      return jsonError("Neispravan odgovor.", 400);
-    }
-  } else if (question.type === "matching") {
-    // Niz odabira po lijevom paru: vrijednost je indeks desne stavke ili -1
-    // ako par još nije spojen.
-    const pairCount = (question.pairs ?? []).length;
-    if (!Array.isArray(parsed.data.value)) {
-      return jsonError("Neispravan odgovor.", 400);
-    }
-    if (parsed.data.value.length > pairCount) {
-      return jsonError("Neispravan odgovor.", 400);
-    }
-    if (parsed.data.value.some((index) => index < -1 || index >= pairCount)) {
-      return jsonError("Neispravan odgovor.", 400);
-    }
-  } else if (question.type === "cloze_multi") {
-    // Niz indeksa, jedan po praznini. -1 znači „praznina još nije popunjena";
-    // odgovor se čuva dok učenik radi, ali bodovanje ostaje na serveru.
-    const optionCount = (question.options ?? []).length;
-    const blanks = countBlanks(question.prompt);
-    if (!Array.isArray(parsed.data.value)) {
-      return jsonError("Neispravan odgovor.", 400);
-    }
-    if (parsed.data.value.length > blanks) {
-      return jsonError("Neispravan odgovor.", 400);
-    }
-    if (
-      parsed.data.value.some((index) => index < -1 || index >= optionCount)
-    ) {
-      return jsonError("Neispravan odgovor.", 400);
-    }
-  } else {
-    const count = (question.options ?? []).length;
-    if (
-      typeof parsed.data.value !== "number" ||
-      parsed.data.value < 0 ||
-      parsed.data.value >= count
-    ) {
-      return jsonError("Neispravan odgovor.", 400);
-    }
-  }
+    const [question] = await tx
+      .select({
+        id: questions.id,
+        type: questions.type,
+        prompt: questions.prompt,
+        options: questions.options,
+        correct: questions.correct,
+        pairs: questions.pairs,
+        points: questions.points,
+      })
+      .from(questions)
+      .where(and(eq(questions.id, parsed.data.questionId), eq(questions.quizId, session.quizId)))
+      .limit(1);
 
-  // `earnedPoints` vraća dijelove za povezivanje i više praznina; ovdje nas
-  // zanima samo je li pitanje u cjelini tačno (sve praznine/parovi). Tačan
-  // broj bodova upisuje se pri predaji (`finalizeAttempt`).
-  const earned = earnedPoints(question, parsed.data.value);
-  const isCorrect = isFullyCorrect(question, parsed.data.value);
+    if (!question) return jsonError("Pitanje nije pronađeno.", 404);
 
-  await db
-    .insert(answers)
-    .values({
-      attemptId: row.attemptId,
-      questionId: question.id,
-      value: parsed.data.value,
-      isCorrect,
-      earnedPoints: earned,
-    })
-    .onConflictDoUpdate({
-      target: [answers.attemptId, answers.questionId],
-      set: {
-        value: parsed.data.value,
+    // Vrijednost koja se boduje i upisuje; kod povezivanja se preslikava.
+    let value = parsed.data.value;
+
+    if (question.type === "tf") {
+      if (typeof parsed.data.value !== "boolean") {
+        return jsonError("Neispravan odgovor.", 400);
+      }
+    } else if (question.type === "matching") {
+      // Niz odabira po lijevom paru: vrijednost je prikazani indeks desne
+      // stavke ili -1 ako par još nije spojen.
+      // Stari klijent je slao izvorne indekse; bez oznake bi bili pogrešno
+      // preslikani, pa se odbijaju.
+      if (parsed.data.indices !== "displayed") {
+        return jsonError("Osvježi stranicu pa ponovo spoji parove.", 409);
+      }
+      const pairCount = (question.pairs ?? []).length;
+      if (!Array.isArray(parsed.data.value)) {
+        return jsonError("Neispravan odgovor.", 400);
+      }
+      if (parsed.data.value.length > pairCount) {
+        return jsonError("Neispravan odgovor.", 400);
+      }
+      if (parsed.data.value.some((index) => index < -1 || index >= pairCount)) {
+        return jsonError("Neispravan odgovor.", 400);
+      }
+      value = toStoredIndices(
+        matchingOrder(attempt.id, question.id, pairCount),
+        parsed.data.value,
+      );
+    } else if (question.type === "cloze_multi") {
+      // Niz indeksa, jedan po praznini. -1 znači „praznina još nije popunjena";
+      // odgovor se čuva dok učenik radi, ali bodovanje ostaje na serveru.
+      const optionCount = (question.options ?? []).length;
+      const blanks = countBlanks(question.prompt);
+      if (!Array.isArray(parsed.data.value)) {
+        return jsonError("Neispravan odgovor.", 400);
+      }
+      if (parsed.data.value.length > blanks) {
+        return jsonError("Neispravan odgovor.", 400);
+      }
+      if (
+        parsed.data.value.some((index) => index < -1 || index >= optionCount)
+      ) {
+        return jsonError("Neispravan odgovor.", 400);
+      }
+    } else {
+      const count = (question.options ?? []).length;
+      if (
+        typeof parsed.data.value !== "number" ||
+        parsed.data.value < 0 ||
+        parsed.data.value >= count
+      ) {
+        return jsonError("Neispravan odgovor.", 400);
+      }
+    }
+
+    // `earnedPoints` vraća dijelove za povezivanje i više praznina; ovdje nas
+    // zanima samo je li pitanje u cjelini tačno (sve praznine/parovi). Tačan
+    // broj bodova upisuje se pri predaji (`finalizeAttempt`).
+    const earned = earnedPoints(question, value);
+    const isCorrect = isFullyCorrect(question, value);
+
+    await tx
+      .insert(answers)
+      .values({
+        attemptId: attempt.id,
+        questionId: question.id,
+        value,
         isCorrect,
         earnedPoints: earned,
-        updatedAt: new Date(),
-      },
-    });
+      })
+      .onConflictDoUpdate({
+        target: [answers.attemptId, answers.questionId],
+        set: {
+          value,
+          isCorrect,
+          earnedPoints: earned,
+          updatedAt: new Date(),
+        },
+      });
 
-  return Response.json({ ok: true });
+    return Response.json({ ok: true });
+  });
 }

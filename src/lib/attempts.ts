@@ -1,6 +1,6 @@
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { answers, attempts, questions } from "@/db/schema";
+import { answers, attempts, questions, sessions } from "@/db/schema";
 import { earnedPoints, isFullyCorrect, scoreAnswers } from "./grading";
 
 export type SubmitReason = "student" | "time" | "left" | "closed" | "manual";
@@ -12,6 +12,9 @@ type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * pokušaj i odgovore, pa uslovno upisuje rezultat (`status != 'submitted'`).
  * Ako je pokušaj već predan (ili ga je druga transakcija upravo zaključila),
  * vraća postojeći bod i ne dira `score`/`submittedAt`/`submitReason`.
+ * Red pokušaja ostaje zaključan do kraja transakcije, pa odgovor koji stigne
+ * u toku zaključivanja ne može promijeniti ono što je već bodovano.
+ * Pokušaj u testu koji nikad nije pokrenut se ne zaključuje.
  */
 export async function finalizeAttemptTx(
   tx: DbTransaction,
@@ -20,13 +23,22 @@ export async function finalizeAttemptTx(
   submitReason: SubmitReason = "student",
 ): Promise<number> {
   const [attempt] = await tx
-    .select({ status: attempts.status, score: attempts.score })
+    .select({
+      status: attempts.status,
+      score: attempts.score,
+      sessionStartedAt: sessions.startedAt,
+    })
     .from(attempts)
+    .innerJoin(sessions, eq(attempts.sessionId, sessions.id))
     .where(eq(attempts.id, attemptId))
-    .limit(1);
+    .limit(1)
+    // Samo red pokušaja: zaključavanje reda sesije bi se sudarilo sa zatvaranjem.
+    .for("update", { of: attempts });
 
   if (!attempt) return 0;
   if (attempt.status === "submitted") return attempt.score;
+  // Ulazak koji se utrkivao s otkazivanjem: nema šta bodovati.
+  if (!attempt.sessionStartedAt) return attempt.score;
 
   const quizQuestions = await tx
     .select({

@@ -7,7 +7,7 @@ import {
   splitPairs,
 } from "@/lib/ai-quiz";
 import {
-  MAX_OPTION_CHARS,
+  MAX_OPTION_LENGTH,
   MAX_OPTIONS,
   MAX_PAIRS,
   MAX_QUESTIONS,
@@ -126,7 +126,7 @@ describe("buildDraft", () => {
   });
 
   it("predug tekst zadržava cijeli i označava", () => {
-    const long = "نَ".repeat(MAX_OPTION_CHARS);
+    const long = "نَ".repeat(MAX_OPTION_LENGTH);
     const [q] = build([
       { type: "single", prompt: "Pitanje", options: [long, "kratko"], correct: 0 },
     ]).draft.questions;

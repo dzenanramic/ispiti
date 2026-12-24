@@ -31,7 +31,7 @@ Bodovi iz svih testova se sabiraju u pregledu uspjeha odjeljenja. Ocjena se pred
 
 - Prijava nastavnika emailom i lozinkom; uloga nastavnik i administrator.
 - Odjeljenja sa spiskom učenika (unos lijepljenjem, deaktivacija bez brisanja historije).
-- Kvizovi: 1–30 pitanja (do 12 opcija, 8 parova ili 12 praznina po pitanju; tekst pitanja do 2000 znakova, opcija do 200, strana para do 300); tipovi:
+- Kvizovi: 1–50 pitanja (najviše 12 opcija ili riječi i 8 parova po pitanju); tipovi:
   - tačno / netačno (1 bod),
   - jedan tačan odgovor (1 bod),
   - dopuna iz ponuđenih riječi (word bank — učenik tapne riječ, ne kuca; 1 bod).
@@ -43,15 +43,13 @@ Bodovi iz svih testova se sabiraju u pregledu uspjeha odjeljenja. Ocjena se pred
     6 parova nosi 6 bodova).
 - Uvoz pitanja iz teksta po šablonu (vidi ispod).
 - AI uvoz: nastavnik ubaci `.docx`, `.txt` ili zalijepi tekst, a AI predloži
-  pitanja po zadacima iz dokumenta (najviše 30) i tačne odgovore; ako dokument
-  ima ključ nastavnika, koristi njega. Pogođeni ili neriješeni odgovori su
-  označeni za provjeru, a zadaci koji se ne mogu automatski ocijeniti (esej,
-  komentar, nabrajanje, redanje) navode se kao preskočeni. Ponuđene opcije se
-  izmiješaju. Predlog se uvijek otvara u editoru — nastavnik ga pregleda i tek
-  onda čuva.
+  do 50 pitanja po zadacima iz dokumenta i tačne odgovore; ako dokument ima
+  ključ nastavnika, koristi njega. Bez ključa se svaki odgovor mora potvrditi
+  prije čuvanja. Zadaci koji nisu uvezeni navode se s razlogom, a ponuđene opcije
+  se izmiješaju. Predlog se uvijek otvara u editoru.
 - Kviz pripada jednom razredu; pokreće se samo u njemu. Za drugo odjeljenje duplikuj kviz i izmijeni pitanja.
 - „Sačuvaj i otvori test" odmah pravi lobby sesiju; ako razred već ima otvoren test, nudi se nastavak umjesto drugog koda.
-- Sesija: QR + 6-znakovni kod, lobby, sinhronizovani tajmer (3/5/6/10 min), zaključavanje ulaza, produženje vremena, poništavanje pokušaja, ručni upis rezultata za odsutne.
+- Sesija: QR + 6-znakovni kod, lobby, sinhronizovani tajmer (3/5/6/10/20/30/45 min), zaključavanje ulaza, produženje vremena, poništavanje pokušaja, ručni upis rezultata za odsutne.
 - Napuštanje testa: kad učenik sakrije stranicu (home, app switcher, zaključan ekran), to se beleži; test se automatski predaje kada se vrati. Kratak prekid ne predaje odmah. Nastavnik u konzoli vidi oznake „napustio" i „predao (izašao)".
 - Učenik bez naloga: ime se trajno veže za uređaj u odjeljenju (ne samo za jednu sesiju), jedan pokušaj po učeniku. Nastavnik može osloboditi uređaj iz konzole testa.
 - Lokalno čuvanje odgovora: svaki odgovor se upisuje u `localStorage` prije slanja; poslije reloada se vraća i ponovo šalje. Predaja čeka da svi odgovori stignu na server.
@@ -88,6 +86,9 @@ Praznine: namjerama; zanijetio; ostvariti
 ```
 
 - `Tačno:` prima `T`/`N`, `Tačno`/`Netačno`, `Da`/`Ne`, ili slovo/number opcije.
+- Broj u odgovoru čita se kao redni broj opcije. Ako je isti broj ujedno tekst
+  neke druge opcije (opcije `3`, `4`, `6` i `Tačno: 3`), uvoz prijavi grešku i
+  traži slovo (`Tačno: A`). Isto vrijedi za `Riječi:` i `Praznine:`.
 - Ako nema opcija i nema riječi, pitanje je tačno/netačno.
 - Kod dopune, `Riječi:` je obavezan; ako u tekstu nema `_____`, dodaje se na kraj.
 - Kod teksta sa više praznina: stavi `_____ (1)`, `_____ (2)`… u tekst, `Riječi:`
@@ -97,6 +98,9 @@ Praznine: namjerama; zanijetio; ostvariti
 - Kod povezivanja: prvi red je uputa (tekst pitanja), a svaki par ide u svoj
   red kao `1) arapski izraz = prijevod` (najviše osam parova). Prvi red ne
   smije početi brojem i zagradom, inače bi ga uvoz čitao kao par.
+- Numerisano pitanje koje sadrži `–`, `—` ili `=` i dolazi odmah poslije
+  povezivanja mora biti odvojeno praznim redom, inače ga uvoz čita kao još jedan
+  par.
 
 ```text
 5. Poveži arapski izraz s prijevodom.
@@ -167,14 +171,44 @@ prikazati „AI uvoz nije podešen“, a sve ostalo radi.
 
 ### Demo nalozi
 
-| Uloga | Email | Lozinka |
-|---|---|---|
-| Nastavnik | `profesor@ispiti.local` | `profesor123` |
-| Administrator | `admin@ispiti.local` | `admin123` |
+Samo za lokalni razvoj. Lozinke ispiše `npm run db:seed`; ako ovi nalozi postoje na produkciji, odmah im promijeni lozinku (stranica „Nalog“ ili `npm run db:password`).
+
+| Uloga | Email |
+|---|---|
+| Nastavnik | `profesor@ispiti.local` |
+| Administrator | `admin@ispiti.local` |
 
 Demo podaci: 3. i 4. razred, po 20 učenika, po dva kviza za svaki razred (različita pitanja), četiri završena testa i otvorena sesija `TEST22` (3. razred) za probu učeničkog toka.
 
 `npm run db:seed -- --reset` briše sve i ponovo puni demo podatke. **Ne pokretati u produkciji.**
+
+Seed odbija bazu čiji host u `DATABASE_URL` nije `localhost`, `127.0.0.1` ili `::1`, prije ijednog upita. To važi i za drugo lokalno ime, npr. naziv Docker servisa. Za namjerno punjenje udaljene demo baze postavi `ISPITI_ALLOW_REMOTE_SEED=true`. Provjera gleda samo ime hosta: tunel ka udaljenoj bazi na `localhost` prolazi.
+
+### Integracijski testovi
+
+Route handleri i Server Actions nad pravim Postgresom (`tests/integration/`). Testovi **brišu cijelu bazu**, pa prihvataju samo lokalnu bazu čije ime završava sa `_test`.
+
+```bash
+docker run -d --name ispiti-test-pg \
+  -e POSTGRES_USER=ispiti -e POSTGRES_PASSWORD=ispiti -e POSTGRES_DB=ispiti_test \
+  -p 127.0.0.1:5435:5432 postgres:16-alpine
+
+npm run test:integration
+```
+
+Druga baza se zadaje sa `TEST_DATABASE_URL` (podrazumijevano `postgres://ispiti:ispiti@127.0.0.1:5435/ispiti_test`; `DATABASE_URL` se ne koristi). Jedna baza služi jednom pokretanju u isto vrijeme. Pomoćne funkcije za nove testove opisane su u `tests/integration/helpers/index.ts`.
+
+### Testovi u pregledniku
+
+Učenički tok u pravom pregledniku (`tests/browser/`): predaja, reload, napuštanje i povratak, istek vremena, rad bez veze, otkazan test i povezivanje parova.
+
+```bash
+npm run test:browser
+```
+
+Treba instaliran **Google Chrome** (koristi ga Playwright kao kanal `chrome`, pa se poseban preglednik ne preuzima) i isti test Postgres kao za integracijske testove: `TEST_DATABASE_URL`, sa istom zaštitom. Baza se **briše** pri svakom pokretanju, pa ne pokreći oba skupa testova nad istom bazom u isto vrijeme.
+
+Komanda sama radi `next build`, migrira bazu, pokreće aplikaciju na slobodnom portu i na kraju je gasi, zato ne treba pokrenut `npm run dev`. `DATABASE_URL`, `AUTH_SECRET` i `DEEPSEEK_API_KEY` iz `.env.local` se ne koriste. Build prepisuje raniji produkcioni build u `.next/`. Po želji: `BROWSER_TEST_PORT` (zadani port) i `BROWSER_TEST_CONCURRENCY` (koliko scenarija istovremeno, podrazumijevano 4). Snimci ekrana palih scenarija su u `.screenshots/`.
 
 ### Smoke test (opciono)
 
@@ -183,6 +217,8 @@ Sa pokrenutim `npm run dev` i demo podacima:
 ```bash
 node scripts/e2e.mjs
 ```
+
+Druga adresa se zadaje sa `BASE_URL`, ali samo lokalna (`localhost`, `127.0.0.1` ili `::1`). Skripta ne vidi koju bazu aplikacija koristi: prije pokretanja provjeri `DATABASE_URL`.
 
 Skripta prolazi cijeli tok (prijava, uvoz pitanja, sesija, učenički ulazak, odgovori, predaja, rezultati, uspjeh, admin) i snima ekrane u `.screenshots/`. Napravi jedan probni kviz i sesiju — ne diraj je u produkciji.
 
@@ -245,6 +281,8 @@ DATABASE_URL="<pooler-url>" npm run db:password -- profesor@skola.ba "nova-lozin
 | `npm run build` / `npm start` | Produkcioni build i server |
 | `npm run lint` | ESLint |
 | `npm test` | Vitest jedinični testovi (`src/lib/*.test.ts`) |
+| `npm run test:integration` | Integracijski testovi nad lokalnom `_test` bazom |
+| `npm run test:browser` | Testovi u pregledniku (Chrome) nad lokalnom `_test` bazom |
 | `npm run db:generate` | Generiše SQL migraciju iz šeme |
 | `npm run db:migrate` | Primjenjuje migracije (`DIRECT_URL` ili `DATABASE_URL`) |
 | `npm run db:seed` | Demo podaci (samo lokalno) |
@@ -265,7 +303,7 @@ DATABASE_URL="<pooler-url>" npm run db:password -- profesor@skola.ba "nova-lozin
 - `sessions` — izvođenje kviza u odjeljenju; kod, status, tajmer, zaključan ulaz.
 - `attempts` — jedan pokušaj učenika u sesiji; token uređaja, token pokušaja, bodovi, razlog predaje (`student`/`time`/`left`/`closed`) i broj napuštanja stranice sa zadnjim vremenom.
 - `answers` — odgovor po pitanju, odmah ocijenjen.
-- `grades` — ocjene nastavnika, više po polugodištu.
+- `grades` — ocjene po polugodištu; aplikacija ih trenutno ne koristi (upisuje ih samo demo seed).
 
 Kviz pripada jednom razredu, a sesija je jedno izvođenje tog kviza. Ako isti sadržaj treba i drugom razredu, kviz se duplikuje — time se pitanja mogu prilagoditi razredu, a historija ostaje jasna.
 
@@ -283,7 +321,7 @@ Kviz pripada jednom razredu, a sesija je jedno izvođenje tog kviza. Ako isti sa
 - **Nema emaila**: reset lozinke radi administrator preko CLI-ja ili nastavnik preko stranice **Nalog**. Promjena lozinke odjavljuje sve ostale uređaje.
 - **Nema service workera**: ako je telefon potpuno offline, sama stranica se ne može učitati. Odgovori ipak ostaju u `localStorage` i vraćaju se čim se stranica učita sa mrežom; predaja se ne izvršava dok odgovori ne stignu na server.
 - **Nema brisanja odjeljenja** u UI-u; učenici se deaktiviraju da historija ostane. Podaci se čuvaju do kraja školske godine; za brisanje je potreban SQL/dogovor.
-- **QR/kod je namijenjen učionici.** Svako sa kodom može vidjeti spisak imena i pridružiti se; ne dijeliti kod izvan odjeljenja.
+- **QR/kod je namijenjen učionici.** Dok test nije završen, svako sa kodom može vidjeti spisak imena i pridružiti se; ne dijeliti kod izvan odjeljenja. Kada nastavnik završi test, kod više ne prikazuje imena. Istek vremena sam po sebi ne završava test.
 - **Supabase free** nije predviđen za ozbiljan produkcioni saobraćaj; za školu je dovoljan, ali provjeri pauziranje i limite.
 
 ### Preporuke prije prave upotrebe

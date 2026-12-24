@@ -11,6 +11,7 @@ import {
   students,
 } from "@/db/schema";
 import { finalizeAttempt, jsonError } from "@/lib/attempts";
+import { matchingColumns, matchingOrder, toDisplayedIndices } from "@/lib/matching-key";
 
 async function loadAttempt(token: string) {
   const [row] = await db
@@ -22,6 +23,7 @@ async function loadAttempt(token: string) {
       leftAt: attempts.leftAt,
       sessionId: sessions.id,
       sessionStatus: sessions.status,
+      startedAt: sessions.startedAt,
       endsAt: sessions.endsAt,
       durationSeconds: sessions.durationSeconds,
       quizId: quizzes.id,
@@ -64,6 +66,8 @@ export async function GET(
   }
 
   if (attempt.sessionStatus === "closed") {
+    // Otkazan prije pokretanja: nema predaje ni bodova.
+    if (!attempt.startedAt) return Response.json({ status: "closed", ...meta });
     await finalizeAttempt(attempt.attemptId, attempt.quizId, "closed");
     return Response.json({
       status: "submitted",
@@ -105,13 +109,28 @@ export async function GET(
     .from(answers)
     .where(eq(answers.attemptId, attempt.attemptId));
 
+  // `pairs` nikad ne ide učeniku: kod povezivanja dobija lijevu kolonu i
+  // izmiješanu desnu, a sačuvani odgovor u prikazanim indeksima.
+  const orders = new Map<string, number[]>();
+  const studentQuestions = questionRows.map(({ pairs, ...question }) => {
+    if (question.type !== "matching") return question;
+    const order = matchingOrder(attempt.attemptId, question.id, pairs.length);
+    orders.set(question.id, order);
+    return { ...question, ...matchingColumns(order, pairs) };
+  });
+  const saved = savedRows.map((row) => {
+    const order = orders.get(row.questionId);
+    if (!order || !Array.isArray(row.value)) return row;
+    return { ...row, value: toDisplayedIndices(order, row.value) };
+  });
+
   return Response.json({
     status: "active",
     ...meta,
     endsAt: attempt.endsAt,
     serverNow: Date.now(),
     durationSeconds: attempt.durationSeconds,
-    questions: questionRows,
-    saved: savedRows,
+    questions: studentQuestions,
+    saved,
   });
 }

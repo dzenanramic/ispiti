@@ -64,6 +64,7 @@ type LiveSession = {
   className: string;
   serverNow: number;
   maxPoints: number;
+  questionCount: number;
   totalStudents: number;
 };
 
@@ -94,6 +95,7 @@ export function SessionConsole({
   const [manualStudent, setManualStudent] = useState<LiveStudent | null>(null);
   const [manualValue, setManualValue] = useState("0");
   const [manualError, setManualError] = useState<string | null>(null);
+  const [extendRejected, setExtendRejected] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -171,7 +173,10 @@ export function SessionConsole({
   }
 
   function extend() {
-    run(() => extendSessionAction(sessionId, 60));
+    run(async () => {
+      const result = await extendSessionAction(sessionId, 60);
+      setExtendRejected(!result.ok);
+    });
   }
 
   function toggleJoinLock() {
@@ -188,12 +193,12 @@ export function SessionConsole({
     if (!manualStudent) return;
     const score = Number(manualValue.trim().replace(",", "."));
     if (
-      !Number.isFinite(score) ||
+      !Number.isInteger(score) ||
       score < 0 ||
       score > session.maxPoints
     ) {
       setManualError(
-        `Unesi broj od 0 do ${session.maxPoints}. Zarez je dozvoljen, npr. 7,5.`,
+        `Unesi cijeli broj od 0 do ${session.maxPoints}.`,
       );
       return;
     }
@@ -415,7 +420,9 @@ export function SessionConsole({
 
               {remainingSeconds === 0 ? (
                 <p className="mt-2 text-center text-[0.72rem] font-semibold text-pencil">
-                  Vrijeme je isteklo — učenici mogu samo predati.
+                  {extendRejected
+                    ? "Vrijeme je već isteklo — test nije produžen."
+                    : "Vrijeme je isteklo — učenici mogu samo predati."}
                 </p>
               ) : null}
 
@@ -423,7 +430,7 @@ export function SessionConsole({
                 <button
                   type="button"
                   onClick={extend}
-                  disabled={pending}
+                  disabled={pending || remainingSeconds === 0}
                   className="btn btn-secondary !px-2 text-xs"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -563,7 +570,7 @@ export function SessionConsole({
                       </td>
                       <td className="px-3 py-2.5 text-center text-xs tabular-nums text-muted">
                         {attempt
-                          ? `${attempt.answered}/${session.maxPoints}`
+                          ? `${attempt.answered}/${session.questionCount}`
                           : "—"}
                       </td>
                       <td className="px-3 py-2.5 text-center text-sm font-semibold tabular-nums">
@@ -691,7 +698,7 @@ export function SessionConsole({
             <input
               id="manual-score"
               type="text"
-              inputMode="decimal"
+              inputMode="numeric"
               autoFocus
               value={manualValue}
               onChange={(event) => {

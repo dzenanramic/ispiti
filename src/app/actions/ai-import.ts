@@ -7,7 +7,7 @@ import {
   type AiQuizDraft,
   type AiQuizMeta,
 } from "@/lib/ai-quiz";
-import { MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL_BYTES } from "@/lib/quiz-limits";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "@/lib/upload-limit";
 
 export type AiImportResult =
   | { ok: true; draft: AiQuizDraft; meta: AiQuizMeta }
@@ -45,6 +45,7 @@ export async function generateQuizFromFileAction(
 
   let text = pasted;
   let sourceName = "zalijepljeni tekst";
+  let unreadable: string[] = [];
 
   if (files.length > MAX_UPLOAD_FILES) {
     return {
@@ -53,11 +54,10 @@ export async function generateQuizFromFileAction(
     };
   }
 
-  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-  if (totalBytes > MAX_UPLOAD_TOTAL_BYTES) {
+  if (files.reduce((sum, f) => sum + f.size, 0) > MAX_UPLOAD_BYTES) {
     return {
       ok: false,
-      error: `Fajlovi su ukupno veći od ${String(MAX_UPLOAD_TOTAL_BYTES / (1024 * 1024)).replace(".", ",")} MB. Ubaci manje fajlova ili zalijepi tekst.`,
+      error: "Fajlovi su zajedno veći od 3,5 MB. Ukloni neki ili zalijepi tekst.",
     };
   }
 
@@ -68,12 +68,10 @@ export async function generateQuizFromFileAction(
     };
   }
 
-  const unreadFiles: string[] = [];
-
   if (files.length > 0) {
     // Svaki fajl se posebno pročita, pa se tekstovi spajaju redom
     // — npr. dvije lekcije iz dva dokumenta. allSettled: jedan loš fajl
-    // ne ruši nijedan drugi; nepročitani se prijavljuju nastavniku.
+    // ne ruši nijedan drugi; ako prođu svi, greška je generička.
     const results = await Promise.allSettled(
       files.map(async (file) => {
         const extracted = await extractTextFromUpload(file);
@@ -81,12 +79,12 @@ export async function generateQuizFromFileAction(
       }),
     );
     const parts = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
-    results.forEach((r, i) => {
-      if (r.status === "rejected") {
-        console.error("AI uvoz: čitanje fajla nije uspjelo", r.reason);
-        unreadFiles.push(files[i].name);
-      }
-    });
+    for (const r of results) {
+      if (r.status === "rejected") console.error("AI uvoz: čitanje fajla nije uspjelo", r.reason);
+    }
+    unreadable = files
+      .filter((_, index) => results[index].status === "rejected")
+      .map((file) => file.name);
     if (parts.length === 0) {
       return {
         ok: false,
@@ -112,16 +110,16 @@ export async function generateQuizFromFileAction(
 
   try {
     const result = await generateQuizFromText(text, sourceName);
-    if (!result.ok || unreadFiles.length === 0) return result;
+    if (!result.ok || unreadable.length === 0) return result;
     return {
       ...result,
       meta: {
         ...result.meta,
         skippedTasks: [
           ...result.meta.skippedTasks,
-          ...unreadFiles.map((name) => ({
-            task: name,
-            reason: "Fajl nije moguće pročitati, pa njegov sadržaj nije uvezen.",
+          ...unreadable.map((task) => ({
+            task,
+            reason: "Fajl nije moguće pročitati. Sačuvaj ga kao .docx ili zalijepi tekst.",
           })),
         ],
       },

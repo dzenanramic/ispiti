@@ -1,9 +1,11 @@
-import { MAX_OPTIONS, MAX_PAIRS } from "./quiz-limits";
+import { MAX_OPTIONS, MAX_PAIRS, optionLetter } from "./quiz-limits";
 import type { QuestionInput, QuestionPair } from "./types";
 
 export type ParseResult = {
   questions: QuestionInput[];
   errors: string[];
+  /** Izvorni tekst pitanja koja nisu uvezena zbog greške. */
+  rejected: string[];
 };
 
 const ANSWER_RE =
@@ -145,7 +147,20 @@ function parseTf(raw: string): boolean | null {
   return null;
 }
 
-function optionIndex(raw: string, options: string[]): number | null {
+/** Broj koji je i redni broj jedne opcije i tekst neke druge. */
+type AmbiguousAnswer = { byPosition: number; byText: number };
+
+function ambiguousMessage(
+  { byPosition, byText }: AmbiguousAnswer,
+  options: string[],
+): string {
+  return `„${options[byText]}" je i redni broj i tekst druge opcije. Napiši slovo: ${optionLetter(byText)} za „${options[byText]}" ili ${optionLetter(byPosition)} za „${options[byPosition]}".`;
+}
+
+function optionIndex(
+  raw: string,
+  options: string[],
+): number | AmbiguousAnswer | null {
   const value = raw.trim();
 
   const letter = /^([A-Za-z])[.)]?$/.exec(value)?.[1];
@@ -154,9 +169,17 @@ function optionIndex(raw: string, options: string[]): number | null {
     return index >= 0 && index < options.length ? index : null;
   }
 
+  const bare = (text: string) =>
+    normalizeArabicForMatch(text).replace(/[.)]$/, "");
   const numeric = Number(value.replace(/[.)]$/, ""));
   if (Number.isInteger(numeric) && numeric >= 1 && numeric <= options.length) {
-    return numeric - 1;
+    const byPosition = numeric - 1;
+    const byText = options.findIndex((option) => bare(option) === bare(value));
+    // Ako je i opcija na toj poziciji isti tekst, nema dvosmislenosti.
+    if (byText >= 0 && bare(options[byPosition] ?? "") !== bare(value)) {
+      return { byPosition, byText };
+    }
+    return byPosition;
   }
 
   const exact = options.findIndex(
@@ -172,15 +195,21 @@ function splitBlocks(input: string): string[] {
   let blocks = normalized.split(/\n\s*\n+/).map((block) => block.trim());
   if (blocks.length === 1 && /\n\s*\d+[.)]\s+/.test(normalized)) {
     blocks = [];
+    // Da li tekući blok već ima red „Tačno: …" ili „Praznine: …".
+    let answered = false;
     for (const line of normalized.split("\n")) {
-      // Red sa parom („1) a = b") pripada pitanju iznad, ne počinje novo.
+      const trimmed = line.trim();
+      // Red sa parom („1) a = b") pripada pitanju iznad, ne počinje novo,
+      // osim ako to pitanje već ima odgovor (tada je to pitanje s crticom).
       const startsQuestion =
-        /^\s*\d+[.)]\s+/.test(line) && !PAIR_RE.test(line.trim());
+        /^\s*\d+[.)]\s+/.test(line) && (answered || !PAIR_RE.test(trimmed));
       if (startsQuestion || blocks.length === 0) {
         blocks.push(line);
+        answered = false;
       } else {
         blocks[blocks.length - 1] = `${blocks[blocks.length - 1]}\n${line}`;
       }
+      answered ||= ANSWER_RE.test(trimmed) || BLANKS_RE.test(trimmed);
     }
     blocks = blocks.map((block) => block.trim()).filter(Boolean);
   }
@@ -193,10 +222,10 @@ export function parseQuestions(input: string): ParseResult {
   const blocks = splitBlocks(input);
 
   if (blocks.length === 0) {
-    return { questions, errors: ["Nema teksta za uvoz."] };
+    return { questions, errors: ["Nema teksta za uvoz."], rejected: [] };
   }
 
-  blocks.forEach((block, blockIndex) => {
+  const parseBlock = (block: string, blockIndex: number) => {
     const label = `Pitanje ${blockIndex + 1}`;
     const lines = block
       .split("\n")
@@ -256,7 +285,7 @@ export function parseQuestions(input: string): ParseResult {
         return;
       }
       if (pairs.length > MAX_PAIRS) {
-        errors.push(`${label}: najviše ${MAX_PAIRS} parova za povezivanje.`);
+        errors.push(`${label}: najviše parova za povezivanje: ${MAX_PAIRS}.`);
         return;
       }
       const lefts = new Set(pairs.map((pair) => duplicateTextKey(pair.left)));
@@ -292,7 +321,7 @@ export function parseQuestions(input: string): ParseResult {
         return;
       }
       if (bank.length > MAX_OPTIONS) {
-        errors.push(`${label}: najviše ${MAX_OPTIONS} ponuđenih riječi.`);
+        errors.push(`${label}: najviše ponuđenih riječi: ${MAX_OPTIONS}.`);
         return;
       }
 
@@ -325,6 +354,12 @@ export function parseQuestions(input: string): ParseResult {
             );
             if (index < 0) index = null;
           }
+          if (index !== null && typeof index === "object") {
+            errors.push(
+              `${label}: praznina ${blankNumber + 1}: ${ambiguousMessage(index, bank)}`,
+            );
+            return;
+          }
           if (index === null) {
             errors.push(
               `${label}: praznina ${blankNumber + 1} („${part}") nije među ponuđenim riječima.`,
@@ -345,7 +380,11 @@ export function parseQuestions(input: string): ParseResult {
 
       // Jedna praznina, jedna riječ.
       const single = parts[0] ?? resolvedAnswer;
-      let correct: number | null = optionIndex(single, bank);
+      let correct = optionIndex(single, bank);
+      if (correct !== null && typeof correct === "object") {
+        errors.push(`${label}: ${ambiguousMessage(correct, bank)}`);
+        return;
+      }
       if (correct === null) {
         const found = bank.findIndex(
           (word) => normalizeArabicForMatch(word) === normalizeArabicForMatch(single),
@@ -363,12 +402,16 @@ export function parseQuestions(input: string): ParseResult {
 
     if (options.length >= 2) {
       if (options.length > MAX_OPTIONS) {
-        errors.push(`${label}: najviše ${MAX_OPTIONS} opcija.`);
+        errors.push(`${label}: najviše opcija po pitanju: ${MAX_OPTIONS}.`);
         return;
       }
       const correct = optionIndex(resolvedAnswer, options);
       if (correct === null) {
         errors.push(`${label}: tačan odgovor mora biti slovo (A, B, …) ili tekst opcije.`);
+        return;
+      }
+      if (typeof correct === "object") {
+        errors.push(`${label}: ${ambiguousMessage(correct, options)}`);
         return;
       }
       questions.push({ type: "single", prompt, options, correct });
@@ -381,9 +424,15 @@ export function parseQuestions(input: string): ParseResult {
       return;
     }
     questions.push({ type: "tf", prompt, options: [], correct: tf });
+  };
+
+  const rejected = blocks.filter((block, blockIndex) => {
+    const before = questions.length;
+    parseBlock(block, blockIndex);
+    return questions.length === before;
   });
 
-  return { questions, errors };
+  return { questions, errors, rejected };
 }
 
 /** Zadržano za stare pozive; kod „Dopuni" vraća tekst prije i poslije praznine. */

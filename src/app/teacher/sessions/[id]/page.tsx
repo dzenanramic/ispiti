@@ -118,6 +118,7 @@ export default async function SessionPage({
       // eslint-disable-next-line react-hooks/purity -- server component: trenutak renderovanja je "sada"
       serverNow: Date.now(),
       maxPoints,
+      questionCount: questionRows.length,
       totalStudents: studentRows.length,
     },
     students: studentRows.map((student) => {

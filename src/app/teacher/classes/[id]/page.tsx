@@ -15,8 +15,10 @@ import { attempts, classes, quizzes, sessions, students, teachers } from "@/db/s
 import { addStudentsAction, deactivateStudentAction, activateStudentAction } from "@/app/actions/classes";
 import { createSessionAction } from "@/app/actions/sessions";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
+import { DurationOptions } from "@/components/DurationOptions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui";
+import { DEFAULT_DURATION_SECONDS } from "@/lib/durations";
 import { formatDateTime, studentWord, testWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
 
@@ -322,12 +324,9 @@ export default async function ClassPage({
                     id="duration"
                     name="duration"
                     className="select"
-                    defaultValue="300"
+                    defaultValue={DEFAULT_DURATION_SECONDS}
                   >
-                    <option value="180">3 min</option>
-                    <option value="300">5 min</option>
-                    <option value="360">6 min</option>
-                    <option value="600">10 min</option>
+                    <DurationOptions />
                   </select>
                 </div>
               </div>

@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, ne, or } from "drizzle-orm";
+import { and, eq, gt, ne, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -12,15 +12,15 @@ import {
   students,
 } from "@/db/schema";
 import { generateToken } from "@/lib/codes";
+import { clampDuration } from "@/lib/durations";
 import { createLobbySession } from "@/lib/session-create";
 import { finalizeAttemptTx } from "@/lib/attempts";
 import { maxScore } from "@/lib/grading";
 import { requireUser } from "@/lib/guard";
 
 function parseDuration(value: FormDataEntryValue | null): number {
-  const duration = Number(value);
-  if (!Number.isInteger(duration)) return 300;
-  return Math.min(900, Math.max(120, duration));
+  // `Number(null)` i `Number("")` su 0, a to nije izabrano trajanje.
+  return clampDuration(value ? Number(value) : Number.NaN);
 }
 
 /** Prihvati samo interne putanje (bez `//` i `\`); ostalo pada na podrazuvanu. */
@@ -120,21 +120,31 @@ export async function closeSessionAction(sessionId: string): Promise<void> {
 
   // Sve u jednoj transakciji: zaključaj svaki pokušaj (isti uslovni upis kao
   // u `finalizeAttempt`) pa zatvori sesiju. Već predani pokušaji ostaju netaknuti.
+  // Otkazan test (još u lobiju) se ne boduje: nepredani pokušaji se brišu.
   await db.transaction(async (tx) => {
     const [current] = await tx
       .select({ status: sessions.status })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
-      .limit(1);
+      .limit(1)
+      // Zaključan red: istovremeno pokretanje čeka kraj ove transakcije.
+      .for("update");
     if (!current || current.status === "closed") return;
 
-    const sessionAttempts = await tx
-      .select({ id: attempts.id })
-      .from(attempts)
-      .where(eq(attempts.sessionId, sessionId));
+    if (current.status === "lobby") {
+      // Ručno upisani (predani) rezultati ostaju.
+      await tx
+        .delete(attempts)
+        .where(and(eq(attempts.sessionId, sessionId), ne(attempts.status, "submitted")));
+    } else {
+      const sessionAttempts = await tx
+        .select({ id: attempts.id })
+        .from(attempts)
+        .where(eq(attempts.sessionId, sessionId));
 
-    for (const attempt of sessionAttempts) {
-      await finalizeAttemptTx(tx, attempt.id, session.quizId, "closed");
+      for (const attempt of sessionAttempts) {
+        await finalizeAttemptTx(tx, attempt.id, session.quizId, "closed");
+      }
     }
 
     await tx
@@ -150,19 +160,29 @@ export async function closeSessionAction(sessionId: string): Promise<void> {
 export async function extendSessionAction(
   sessionId: string,
   seconds: number,
-): Promise<void> {
+): Promise<{ ok: boolean }> {
   const { session } = await loadOwnedSession(sessionId);
-  if (session.status !== "active" || !session.endsAt) return;
-  if (!Number.isFinite(seconds)) return;
+  if (session.status !== "active" || !session.endsAt) return { ok: false };
+  if (!Number.isFinite(seconds)) return { ok: false };
   const boundedSeconds = Math.min(1800, Math.max(30, Math.round(seconds)));
 
   const nextEndsAt = new Date(session.endsAt.getTime() + boundedSeconds * 1000);
-  await db
+  // Isteklo vrijeme se ne produžava: učenici su možda već predali. Uslov je u
+  // samom upisu, pa klik koji stigne nakon isteka ne mijenja ništa.
+  const extended = await db
     .update(sessions)
     .set({ endsAt: nextEndsAt })
-    .where(eq(sessions.id, sessionId));
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.status, "active"),
+        gt(sessions.endsAt, new Date()),
+      ),
+    )
+    .returning({ id: sessions.id });
 
   revalidatePath(`/teacher/sessions/${sessionId}`);
+  return { ok: extended.length > 0 };
 }
 
 export async function setJoinLockAction(
@@ -201,7 +221,9 @@ export async function setManualScoreAction(
 
   if (!student) return;
 
-  if (!Number.isFinite(score)) return;
+  if (!Number.isInteger(score)) {
+    throw new Error("Rezultat mora biti cijeli broj.");
+  }
 
   const quizQuestions = await db
     .select({
@@ -213,7 +235,7 @@ export async function setManualScoreAction(
     .from(questions)
     .where(eq(questions.quizId, session.quizId));
   const max = maxScore(quizQuestions);
-  const value = Math.max(0, Math.min(Math.round(score), max));
+  const value = Math.max(0, Math.min(score, max));
 
   const [existing] = await db
     .select({ id: attempts.id, status: attempts.status })
@@ -380,26 +402,4 @@ export async function setGradeOverrideAction(
   revalidatePath(`/teacher/sessions/${session.id}/results`);
   revalidatePath(`/teacher/classes/${session.classId}/grades`);
   return { ok: true };
-}
-
-export async function removeSessionAction(sessionId: string): Promise<void> {
-  const { session } = await loadOwnedSession(sessionId);
-  await db.delete(sessions).where(eq(sessions.id, sessionId));
-  revalidatePath(`/teacher/classes/${session.classId}`);
-  redirect(`/teacher/classes/${session.classId}`);
-}
-
-export async function findActiveSessionForClass(
-  classId: string,
-): Promise<{ id: string; code: string } | null> {
-  const user = await requireUser();
-  const [row] = await db
-    .select({ id: sessions.id, code: sessions.code, teacherId: sessions.teacherId })
-    .from(sessions)
-    .where(and(eq(sessions.classId, classId), eq(sessions.status, "active")))
-    .limit(1);
-
-  if (!row) return null;
-  if (user.role !== "admin" && row.teacherId !== user.id) return null;
-  return { id: row.id, code: row.code };
 }

@@ -22,17 +22,17 @@ import { startQuizSessionAction } from "@/app/actions/sessions";
 import { generateQuizFromFileAction } from "@/app/actions/ai-import";
 import { parseQuestions, countBlanks, renumberBlankLabels, duplicateTextKey } from "@/lib/parse-questions";
 import {
-  MAX_BLANKS,
-  MAX_OPTION_CHARS,
+  MAX_OPTION_LENGTH,
   MAX_OPTIONS,
-  MAX_PAIR_CHARS,
+  MAX_PAIR_SIDE_LENGTH,
   MAX_PAIRS,
-  MAX_PROMPT_CHARS,
+  MAX_PROMPT_LENGTH,
   MAX_QUESTIONS,
-  MAX_UPLOAD_FILES,
-  MAX_UPLOAD_TOTAL_BYTES,
   optionLetter,
 } from "@/lib/quiz-limits";
+import { DurationOptions } from "@/components/DurationOptions";
+import { DEFAULT_DURATION_SECONDS } from "@/lib/durations";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "@/lib/upload-limit";
 import type { QuestionInput, QuestionType } from "@/lib/types";
 import type { AiQuizMeta } from "@/lib/ai-quiz";
 
@@ -171,8 +171,8 @@ function questionError(question: EditorQuestion, index: number): string | null {
   const promptLength =
     question.prompt.trim().length +
     (question.type === "cloze" && !/_{2,}/.test(question.prompt) ? 6 : 0);
-  if (promptLength > MAX_PROMPT_CHARS) {
-    return `${label}: tekst pitanja je predug (najviše ${MAX_PROMPT_CHARS} znakova).`;
+  if (promptLength > MAX_PROMPT_LENGTH) {
+    return `${label}: tekst pitanja je predug (najviše ${MAX_PROMPT_LENGTH} znakova).`;
   }
 
   if (question.type === "tf") {
@@ -198,10 +198,10 @@ function questionError(question: EditorQuestion, index: number): string | null {
     }
     if (
       pairs.some(
-        (pair) => pair.left.length > MAX_PAIR_CHARS || pair.right.length > MAX_PAIR_CHARS,
+        (pair) => pair.left.length > MAX_PAIR_SIDE_LENGTH || pair.right.length > MAX_PAIR_SIDE_LENGTH,
       )
     ) {
-      return `${label}: stavka u paru je preduga (najviše ${MAX_PAIR_CHARS} znakova).`;
+      return `${label}: stavka u paru je preduga (najviše ${MAX_PAIR_SIDE_LENGTH} znakova).`;
     }
     const lefts = new Set(pairs.map((pair) => duplicateTextKey(pair.left)));
     if (lefts.size !== pairs.length) {
@@ -224,8 +224,8 @@ function questionError(question: EditorQuestion, index: number): string | null {
   if (options.some((option) => !option)) {
     return `${label}: popuni sve opcije ili obriši praznu.`;
   }
-  if (options.some((option) => option.length > MAX_OPTION_CHARS)) {
-    return `${label}: opcija je preduga (najviše ${MAX_OPTION_CHARS} znakova).`;
+  if (options.some((option) => option.length > MAX_OPTION_LENGTH)) {
+    return `${label}: opcija je preduga (najviše ${MAX_OPTION_LENGTH} znakova).`;
   }
 
   if (question.type === "cloze_multi") {
@@ -233,8 +233,8 @@ function questionError(question: EditorQuestion, index: number): string | null {
     if (blanks < 2) {
       return `${label}: tekst treba najmanje dvije praznine (_____).`;
     }
-    if (blanks > MAX_BLANKS) {
-      return `${label}: najviše ${MAX_BLANKS} praznina.`;
+    if (blanks > MAX_OPTIONS) {
+      return `${label}: najviše ${MAX_OPTIONS} praznina.`;
     }
     const answers = Array.isArray(question.correct) ? question.correct : [];
     if (answers.length !== blanks) {
@@ -263,11 +263,14 @@ function questionError(question: EditorQuestion, index: number): string | null {
   return null;
 }
 
-function uploadTooBig(files: File[]): string | null {
-  const total = files.reduce((sum, file) => sum + file.size, 0);
-  if (total <= MAX_UPLOAD_TOTAL_BYTES) return null;
+function uploadTooBig(files: File[], text = ""): string | null {
+  const total = files.reduce(
+    (sum, file) => sum + file.size,
+    new Blob([text]).size,
+  );
+  if (total <= MAX_UPLOAD_BYTES) return null;
   const toMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1).replace(".", ",");
-  return `Izabrani fajlovi imaju ukupno ${toMb(total)} MB, a dozvoljeno je najviše ${toMb(MAX_UPLOAD_TOTAL_BYTES)} MB. Ukloni neki fajl ili zalijepi tekst.`;
+  return `Sadržaj ima ukupno ${toMb(total)} MB, a dozvoljeno je najviše ${toMb(MAX_UPLOAD_BYTES)} MB. Ukloni neki fajl ili skrati tekst.`;
 }
 
 function questionDomId(key: string): string {
@@ -302,7 +305,7 @@ export function QuizEditor({
   const [classId, setClassId] = useState(
     initial?.classId ?? initialClassId ?? "",
   );
-  const [duration, setDuration] = useState(300);
+  const [duration, setDuration] = useState(DEFAULT_DURATION_SECONDS);
   const [savedId, setSavedId] = useState<string | null>(initial?.id ?? null);
   const [pendingIntent, setPendingIntent] = useState<"save" | "start" | null>(
     null,
@@ -566,7 +569,8 @@ export function QuizEditor({
     setQuestions((current) =>
       mode === "replace" ? imported : [...meaningfulQuestions(current), ...imported],
     );
-    setImportText("");
+    // Odbijena pitanja ostaju u polju, da ih nastavnik ispravi bez prekucavanja.
+    setImportText(result.rejected.join("\n\n"));
     if (result.errors.length === 0) setImportOpen(false);
   }
 
@@ -638,7 +642,7 @@ export function QuizEditor({
             type: question.type,
             prompt,
             options: [] as string[],
-            correct: Boolean(question.correct),
+            correct: question.correct,
             pairs: [],
           };
         }
@@ -722,7 +726,7 @@ export function QuizEditor({
       return;
     }
 
-    const sizeError = uploadTooBig(aiFiles);
+    const sizeError = uploadTooBig(aiFiles, aiText.trim());
     if (sizeError) {
       setAiError(sizeError);
       return;
@@ -922,7 +926,7 @@ export function QuizEditor({
                 <span className="min-w-0 max-w-[16rem] truncate font-sans text-xs text-muted">
                   {aiFiles.length > 0
                     ? `${aiFiles.length} ${aiFiles.length === 1 ? "fajl" : "fajla"} izabrano`
-                    : ".docx, .txt, .md ili .pdf"}
+                    : ".docx, .txt, .md, .pdf · do 3,5 MB"}
                 </span>
                 {aiFiles.length > 0 ? (
                   <button
@@ -1167,10 +1171,7 @@ export function QuizEditor({
               onChange={(event) => setDuration(Number(event.target.value))}
               className="select"
             >
-              <option value="180">3 min</option>
-              <option value="300">5 min</option>
-              <option value="360">6 min</option>
-              <option value="600">10 min</option>
+              <DurationOptions />
             </select>
             <p className="mt-1 text-[0.72rem] leading-relaxed text-muted">
               Tajmer kreće tek kad pritisneš „Počni“ u testu.
@@ -1244,7 +1245,7 @@ export function QuizEditor({
             Tačno: a. Za tekst sa više praznina stavi _____ (1), _____ (2)…
             i napiši red Praznine: riječ1; riječ2; … — redom po prazninama.
             Za povezivanje napiši parove kao 1) arap. izraz = prijevod, svaki
-            u svom redu (najviše osam parova).
+            u svom redu (najviše parova po pitanju: {MAX_PAIRS}).
           </p>
 
           {importErrors.length > 0 ? (
@@ -1254,9 +1255,12 @@ export function QuizEditor({
               ))}
             </ul>
           ) : null}
-          {importedCount !== null && importErrors.length === 0 ? (
+          {importedCount !== null && (importedCount > 0 || importErrors.length === 0) ? (
             <p className="pulse-once mt-2 text-xs text-forest">
               Uvezeno pitanja: {importedCount}.
+              {importErrors.length > 0
+                ? " U polju su ostala samo pitanja s greškom — ispravi ih pa pritisni „Dodaj pitanja“."
+                : null}
             </p>
           ) : null}
 

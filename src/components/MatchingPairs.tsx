@@ -3,33 +3,12 @@
 import { useState } from "react";
 import { clsx } from "clsx";
 import { isRtlText } from "@/lib/format";
-import type { QuestionPair } from "@/lib/types";
-
-/** Miješanje koje se ne mijenja između rendera za isti parova. */
-function shuffled(length: number, seed: number): number[] {
-  const indices = Array.from({ length }, (_, i) => i);
-  let state = seed || 1;
-  for (let i = indices.length - 1; i > 0; i -= 1) {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    const j = state % (i + 1);
-    [indices[i], indices[j]] = [indices[j], indices[i]];
-  }
-  return indices;
-}
-
-/** Stabilan broj iz teksta pitanja — raspored se ne mijenja pri ponovnom renderu. */
-function seedFrom(text: string): number {
-  let hash = 7;
-  for (let i = 0; i < text.length; i += 1) {
-    hash = (hash * 31 + text.charCodeAt(i)) % 2147483648;
-  }
-  return hash || 1;
-}
 
 type Props = {
-  prompt: string;
-  pairs: QuestionPair[];
-  /** za svaki lijevi par: indeks desne stavke ili -1. */
+  left: string[];
+  /** Server je već izmiješao kolonu; indeksi su redoslijed na ekranu. */
+  right: string[];
+  /** za svaki lijevi par: indeks u `right` ili -1. */
   value: number[];
   disabled?: boolean;
   onChange: (next: number[]) => void;
@@ -37,25 +16,20 @@ type Props = {
 
 /**
  * Povezivanje parova: učenik tapne stavku lijevo, pa njenu stavku desno.
- * Desna kolona je izmiješana, pa se odgovor ne može pogoditi po redu.
+ * Desna kolona stiže izmiješana, pa se odgovor ne može pogoditi po redu.
  */
 export function MatchingPairs({
-  prompt,
-  pairs,
+  left,
+  right,
   value,
   disabled = false,
   onChange,
 }: Props) {
   const [activeLeft, setActiveLeft] = useState<number | null>(0);
-  const order = shuffled(pairs.length, seedFrom(prompt));
-  const current = Array.from({ length: pairs.length }, (_, i) => value[i] ?? -1);
+  const current = Array.from({ length: left.length }, (_, i) => value[i] ?? -1);
   const connected = current.filter((index) => index >= 0).length;
 
-  /**
-   * Koji lijevi par drži desnu stavku `rightIndex`? `-1` = nijedan.
-   * (Desna stavka sa indeksom i pripada lijevom paru sa istim indeksom, ali
-   * raspored na ekranu je izmiješan.)
-   */
+  /** Koji lijevi par drži desnu stavku `rightIndex`? `-1` = nijedan. */
   function leftFor(rightIndex: number): number {
     return current.indexOf(rightIndex);
   }
@@ -94,10 +68,10 @@ export function MatchingPairs({
       <div className="mt-1 grid grid-cols-2 gap-2">
         {/* Lijeva kolona — uvijek u izvornom redu. */}
         <div className="space-y-2">
-          {pairs.map((pair, index) => {
+          {left.map((text, index) => {
             const linked = current[index] >= 0;
             const active = activeLeft === index;
-            const rtl = isRtlText(pair.left);
+            const rtl = isRtlText(text);
             return (
               <button
                 key={index}
@@ -119,7 +93,7 @@ export function MatchingPairs({
                 <span className="shrink-0 font-data text-[0.65rem] text-muted">
                   {index + 1}
                 </span>
-                <span className="min-w-0 flex-1">{pair.left}</span>
+                <span className="min-w-0 flex-1">{text}</span>
               </button>
             );
           })}
@@ -127,16 +101,15 @@ export function MatchingPairs({
 
         {/* Desna kolona — izmiješana. */}
         <div className="space-y-2">
-          {order.map((pairIndex) => {
-            const pair = pairs[pairIndex];
-            const heldBy = leftFor(pairIndex);
-            const rtl = isRtlText(pair.right);
+          {right.map((text, rightIndex) => {
+            const heldBy = leftFor(rightIndex);
+            const rtl = isRtlText(text);
             return (
               <button
-                key={pairIndex}
+                key={rightIndex}
                 type="button"
                 disabled={disabled}
-                onClick={() => tapRight(pairIndex)}
+                onClick={() => tapRight(rightIndex)}
                 dir="auto"
                 className={clsx(
                   "flex min-h-11 w-full items-center gap-1.5 rounded-sm border px-2 py-2 text-left text-sm transition ease-out active:scale-[0.97]",
@@ -146,7 +119,7 @@ export function MatchingPairs({
                     : "border-rule bg-lift hover:border-forest",
                 )}
               >
-                <span className="min-w-0 flex-1">{pair.right}</span>
+                <span className="min-w-0 flex-1">{text}</span>
                 {heldBy >= 0 ? (
                   <span
                     className="grid h-5 w-5 shrink-0 place-items-center rounded-none border border-forest bg-forest text-[0.6rem] font-bold text-paper"
@@ -162,7 +135,7 @@ export function MatchingPairs({
       </div>
 
       <p className="mt-2 text-[0.7rem] text-muted">
-        {connected}/{pairs.length} povezano · tapni stavku lijevo, pa njenu
+        {connected}/{left.length} povezano · tapni stavku lijevo, pa njenu
         stavku desno
       </p>
     </div>
