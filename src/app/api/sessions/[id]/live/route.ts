@@ -119,6 +119,7 @@ export async function GET(
       className: session.className,
       serverNow: Date.now(),
       maxPoints,
+      questionCount: questionRows.length,
       totalStudents: studentRows.length,
     },
     students: studentRows.map((student) => {

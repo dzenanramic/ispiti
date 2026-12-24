@@ -9,15 +9,27 @@ import {
   normalizeArabicForMatch,
   normalizeBlankMarkers,
 } from "@/lib/parse-questions";
+import {
+  MAX_LESSON_LENGTH,
+  MAX_OPTIONS,
+  MAX_PAIRS,
+  MAX_QUESTIONS,
+  MAX_TITLE_LENGTH,
+} from "@/lib/quiz-limits";
 import type { QuestionInput, QuestionPair, QuestionType } from "@/lib/types";
 
 const MAX_SOURCE_CHARS = 60_000;
-const MAX_QUESTIONS = 30;
+// Dovoljno za MAX_QUESTIONS pitanja i sa dugim arapskim tekstovima; plaća se
+// samo potrošeno.
+const MAX_OUTPUT_TOKENS = 32_000;
 
+// Šema namjerno nema granice dužine ni broja stavki: jedna predugačka stavka ne
+// smije odbaciti cijeli predlog. Nastavnik je vidi u editoru, a čuvanje javi
+// koje pitanje prelazi granicu (lib/quiz-limits.ts).
 const aiQuestionSchema = z.object({
   type: z.enum(["tf", "single", "cloze", "cloze_multi", "matching"]),
-  prompt: z.string().trim().min(3).max(4000),
-  options: z.array(z.string().trim().min(1).max(600)).max(20).default([]),
+  prompt: z.string().trim().min(3),
+  options: z.array(z.string().trim().min(1)).default([]),
   // Kada je `needsReview: true`, AI smije vratiti broj, slovo ili tekst.
   correct: z.union([
     z.boolean(),
@@ -29,11 +41,10 @@ const aiQuestionSchema = z.object({
   pairs: z
     .array(
       z.object({
-        left: z.string().trim().max(600).default(""),
-        right: z.string().trim().max(600).default(""),
+        left: z.string().trim().default(""),
+        right: z.string().trim().default(""),
       }),
     )
-    .max(20)
     .optional(),
   // Neki modeli vrate parove kao { "lijevo": "desno" } umjesto niza parova.
   match: z.record(z.string(), z.string()).optional(),
@@ -41,9 +52,10 @@ const aiQuestionSchema = z.object({
 });
 
 const aiQuizSchema = z.object({
-  title: z.string().trim().max(160).optional(),
-  lesson: z.string().trim().max(200).optional(),
-  questions: z.array(aiQuestionSchema).min(1).max(30),
+  title: z.string().trim().optional(),
+  lesson: z.string().trim().optional(),
+  // Višak preko MAX_QUESTIONS odsijeca `cleanQuestions`.
+  questions: z.array(aiQuestionSchema).min(1),
 });
 
 export type AiQuizDraft = {
@@ -79,13 +91,14 @@ function normalizeCorrect(
         return { value: false, inferred: false };
       }
     }
-    return { value: true, inferred: true };
+    // -1: ništa nije izabrano, nastavnik mora sam označiti odgovor.
+    return { value: -1, inferred: true };
   }
 
   const resolved =
     typeof correct === "boolean" ? null : resolveOptionIndex(correct, options);
   if (resolved !== null) return { value: resolved, inferred: false };
-  return { value: 0, inferred: true };
+  return { value: -1, inferred: true };
 }
 
 /**
@@ -128,6 +141,21 @@ function resolveOptionIndex(
   }
 
   return null;
+}
+
+/**
+ * Tekst odgovora (npr. „3") je protumačen kao redni broj ili slovo, a isti je
+ * tekst druge opcije — izbor se ne mijenja, ali ga nastavnik treba provjeriti.
+ */
+function isAmbiguousAnswer(
+  answer: unknown,
+  options: string[],
+  index: number,
+): boolean {
+  if (typeof answer !== "string") return false;
+  const text = normalizeArabicForMatch(answer);
+  const matches = (option: string) => normalizeArabicForMatch(option) === text;
+  return options.some(matches) && !matches(options[index] ?? "");
 }
 
 function extractJson(raw: string): unknown {
@@ -184,10 +212,10 @@ function cleanQuestions(
   questions: z.infer<typeof aiQuestionSchema>[],
 ): { questions: QuestionInput[]; inferredAnswers: number } {
   const cleaned: QuestionInput[] = [];
-  let inferredAnswers = 0;
   const seen = new Set<string>();
 
-  for (const raw of questions.slice(0, MAX_QUESTIONS)) {
+  for (const raw of questions) {
+    if (cleaned.length >= MAX_QUESTIONS) break;
     const prompt = raw.prompt.trim();
     if (!prompt) continue;
     const key = normalizeArabicForMatch(prompt);
@@ -195,12 +223,12 @@ function cleanQuestions(
 
     if (raw.type === "tf") {
       const normalized = normalizeCorrect("tf", raw.correct, []);
-      if (normalized.inferred || raw.needsReview) inferredAnswers += 1;
       cleaned.push({
         type: "tf",
         prompt,
         options: [],
         correct: normalized.value,
+        needsReview: normalized.inferred || raw.needsReview,
       });
       seen.add(key);
       continue;
@@ -213,13 +241,13 @@ function cleanQuestions(
       const rights = new Set(pairs.map((pair) => normalizeArabicForMatch(pair.right)));
       // Ako se strana ponavlja, parovi nisu jednoznačni — preskoči pitanje.
       if (lefts.size !== pairs.length || rights.size !== pairs.length) continue;
-      if (raw.needsReview) inferredAnswers += 1;
       cleaned.push({
         type: "matching",
         prompt,
         options: [],
         correct: true,
-        pairs: pairs.slice(0, 8),
+        pairs: pairs.slice(0, MAX_PAIRS),
+        needsReview: raw.needsReview,
       });
       seen.add(key);
       continue;
@@ -238,12 +266,12 @@ function cleanQuestions(
         // Broj odgovora ne prati broj praznina (često kod uvezenih PDF-ova s
         // arapskim tekstom, gdje ekstrakcija izvrće redoslijed) — ne odbacuj
         // zadatak, nego ga uvedi praznog da ga nastavnik popuni.
-        inferredAnswers += 1;
         cleaned.push({
           type: "cloze_multi",
           prompt: finalPrompt,
           options,
           correct: Array.from({ length: blanks }, () => -1),
+          needsReview: true,
         });
         seen.add(key);
         continue;
@@ -266,42 +294,43 @@ function cleanQuestions(
       if (!complete) {
         // Ne pogađaj koja riječ ide u koju prazninu — nastavnik mora proći kroz
         // pitanje. Uvodi se sa praznim prazninama, sve ostalo je tačno.
-        inferredAnswers += 1;
         cleaned.push({
           type: "cloze_multi",
           prompt: finalPrompt,
           options,
           correct: Array.from({ length: blanks }, () => -1),
+          needsReview: true,
         });
         seen.add(key);
         continue;
       }
       if (new Set(answers).size !== answers.length) {
         // Isti indeks za dvije praznine — sumnjiv odgovor, uvedi za pregled.
-        inferredAnswers += 1;
         cleaned.push({
           type: "cloze_multi",
           prompt: finalPrompt,
           options,
           correct: Array.from({ length: blanks }, () => -1),
+          needsReview: true,
         });
         seen.add(key);
         continue;
       }
 
-      if (raw.needsReview) inferredAnswers += 1;
       cleaned.push({
         type: "cloze_multi",
         prompt: finalPrompt,
         options,
         correct: answers,
+        needsReview:
+          raw.needsReview ||
+          answers.some((index, i) => isAmbiguousAnswer(answersRaw[i], options, index)),
       });
       seen.add(key);
       continue;
     }
 
     const normalized = normalizeCorrect(raw.type, raw.correct, options);
-    if (normalized.inferred || raw.needsReview) inferredAnswers += 1;
 
     let finalPrompt = prompt;
     if (raw.type === "cloze" && !/_{2,}/.test(finalPrompt)) {
@@ -313,10 +342,15 @@ function cleanQuestions(
       prompt: finalPrompt,
       options,
       correct: normalized.value,
+      needsReview:
+        normalized.inferred ||
+        raw.needsReview ||
+        isAmbiguousAnswer(raw.correct, options, Number(normalized.value)),
     });
     seen.add(key);
   }
 
+  const inferredAnswers = cleaned.filter((question) => question.needsReview).length;
   return { questions: cleaned, inferredAnswers };
 }
 
@@ -336,7 +370,7 @@ PRAVILA:
 - Ne pretvaraj zadatak dopunjavanja u "tf" ili "single"; zadrži tip koji
   zadatak traži. Raznolikost tipova postiže se time što dokument ima razne
   zadatke, a ne prepravljanjem istih.
-- Napravi onoliko pitanja koliko dokument ima zadataka (najviše 30).
+- Napravi onoliko pitanja koliko dokument ima zadataka (najviše ${MAX_QUESTIONS}).
 - Dokument može sadržavati VIŠE LEKCIJA/POGLAVLJA (odvojenih oznakama
   „--- naziv ---" ili naslovima). Pitanja ravnomjerno rasporedi po SVIM
   lekcijama — ne pravi sva pitanja samo iz prvog dijela. Iz svake lekcije
@@ -378,7 +412,7 @@ lijeve i prijevod na bosanski sa desne strane):
   Prenosi parove u izvornom redu i potpuno, bez skraćivanja.
 - Ne miješaj desnu kolonu u podacima: aplikacija je sama izmiješa na testu.
 - "options" ostaje prazan niz, a "correct" je true.
-- Najviše 20 parova. Ako ih je više, uzmi prvih 20.
+- Najviše ${MAX_PAIRS} parova. Ako ih je više, uzmi prvih ${MAX_PAIRS}.
 
 MNOGO PRAZNINA ("cloze_multi") — kada dokument sadrži hadis, Kur'anski ajet ili
 drugi tekst sa više praznina i zajedničkom bankom riječi:
@@ -388,7 +422,7 @@ drugi tekst sa više praznina i zajedničkom bankom riječi:
 - Arapski tekst prenosi tačno kako jeste: bez prevođenja, bez harakata koje
   mijenjaju riječi, bez dodavanja ili oduzimanja riječi.
 - "options" je zajednička banka riječi iz dokumenta: tačne riječi i netačne
-  opcije zajedno, izmiješane. Najviše 20 riječi.
+  opcije zajedno, izmiješane. Najviše ${MAX_OPTIONS} riječi.
 - "correct" je niz brojeva: indeks riječi iz "options" za prazninu 1, pa za
   prazninu 2, redom. Svaka praznina ima svoju riječ; ista riječ se ne smije
   ponoviti dva puta.
@@ -487,7 +521,7 @@ async function callDeepSeekOnce(
         ],
         response_format: { type: "json_object" },
         temperature: 0.2,
-        max_tokens: 8000,
+        max_tokens: MAX_OUTPUT_TOKENS,
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       }),
       signal: AbortSignal.timeout(90_000),
@@ -589,7 +623,7 @@ async function callDeepSeek(_sourceName: string, text: string): Promise<string> 
   const continuation =
     first.content && first.finishReason === "length"
       ? `${text}\n\nNastavi tačno tamo gdje je prethodni JSON prekinut i vrati samo nastavak, bez ponavljanja početka:\n${first.content.slice(-1500)}`
-      : `${text}\n\nNapomena: vrati samo JSON sa 5 pitanja, bez opisa postupka i bez markdowna.`;
+      : `${text}\n\nNapomena: vrati samo JSON (najviše ${MAX_QUESTIONS} pitanja), bez opisa postupka i bez markdowna.`;
 
   const second = await callDeepSeekOnce(apiKey, baseUrl, model, continuation);
   logAttempt(_sourceName, model, 3, second);
@@ -858,8 +892,8 @@ export async function generateQuizFromText(
   return {
     ok: true,
     draft: {
-      title: parsed.data.title?.trim() || "Kviz iz dokumenta",
-      lesson: parsed.data.lesson?.trim() || "",
+      title: parsed.data.title?.slice(0, MAX_TITLE_LENGTH).trim() || "Kviz iz dokumenta",
+      lesson: parsed.data.lesson?.slice(0, MAX_LESSON_LENGTH).trim() || "",
       questions,
     },
     meta: {

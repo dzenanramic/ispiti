@@ -21,6 +21,8 @@ export type QuestionInput = {
   correct: CorrectValue;
   /** Samo za `matching`; kod ostalih tipova prazan niz. */
   pairs?: QuestionPair[];
+  /** AI je pogađao odgovor; postoji samo u editoru i ne čuva se u bazi. */
+  needsReview?: boolean;
 };
 
 export type SessionStatus = "lobby" | "active" | "closed";

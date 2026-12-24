@@ -1,7 +1,5 @@
 export const SCHOOL_TZ = "Europe/Sarajevo";
 
-export const TERMS = ["1. polugodište", "2. polugodište"] as const;
-export type Term = (typeof TERMS)[number];
 
 export function currentSchoolYear(now = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {

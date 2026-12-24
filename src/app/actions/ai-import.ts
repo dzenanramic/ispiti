@@ -7,12 +7,12 @@ import {
   type AiQuizDraft,
   type AiQuizMeta,
 } from "@/lib/ai-quiz";
+import { MAX_UPLOAD_BYTES } from "@/lib/upload-limit";
 
 export type AiImportResult =
   | { ok: true; draft: AiQuizDraft; meta: AiQuizMeta }
   | { ok: false; error: string };
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FILES = 10;
 const MAX_IMPORTS_PER_HOUR = 30;
 const IMPORT_WINDOW_MS = 60 * 60 * 1000;
@@ -54,14 +54,11 @@ export async function generateQuizFromFileAction(
     };
   }
 
-  if (files.length > 0) {
-    const tooBig = files.find((f) => f.size > MAX_FILE_BYTES);
-    if (tooBig) {
-      return {
-        ok: false,
-        error: `Fajl „${tooBig.name}“ je veći od 10 MB. Sažmi ga ili zalijepi tekst.`,
-      };
-    }
+  if (files.reduce((sum, f) => sum + f.size, 0) > MAX_UPLOAD_BYTES) {
+    return {
+      ok: false,
+      error: "Fajlovi su zajedno veći od 3,5 MB. Ukloni neki ili zalijepi tekst.",
+    };
   }
 
   if (quotaExceeded(user.id)) {

@@ -3,16 +3,12 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { classes, quizzes, sessions } from "@/db/schema";
 import { generateCode } from "@/lib/codes";
+import { DEFAULT_DURATION_SECONDS, clampDuration } from "@/lib/durations";
 import type { SessionUser } from "@/lib/auth";
 
 export type CreateLobbySessionResult =
   | { ok: true; sessionId: string }
   | { ok: false; error: string };
-
-function clampDuration(value: number): number {
-  if (!Number.isInteger(value)) return 300;
-  return Math.min(900, Math.max(120, value));
-}
 
 /** PostgreSQL `23505` (unique violation), i kroz `cause` iz Drizzle omotača. */
 function isUniqueViolation(error: unknown, depth = 0): boolean {
@@ -38,7 +34,7 @@ export async function createLobbySession({
   user,
   classId,
   quizId,
-  durationSeconds = 300,
+  durationSeconds = DEFAULT_DURATION_SECONDS,
 }: {
   user: SessionUser;
   classId: string;

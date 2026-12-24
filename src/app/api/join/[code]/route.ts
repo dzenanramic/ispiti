@@ -34,13 +34,15 @@ const claimSchema = z.object({
 // se restartom i ne dijeli između instanci/replika, pa za više instanci
 // treba dijeljeni store (npr. Redis/DB).
 //
-// POST (claim) je mutirajuća ulazna tačka: 20/min po IP-u.
+// POST (claim) je mutirajuća ulazna tačka: 200/min po IP-u. Granicu dijeli
+// cijela školska mreža (jedna NAT adresa), pa mora primiti više odjeljenja
+// koja ulaze istovremeno, uključujući ponovljene pokušaje.
 // GET klijent polla svake 3 sekunde po uređaju, a cijelo odjeljenje u
 // školskoj mreži dijeli jednu NAT adresu — zato je GET granica namjerno
 // izdašna (1200/min ≈ 20/s po IP-u): usporava skripte, a ne blokira
 // učionicu. Granicu po potrebi podesi ovdje.
 const RATE_WINDOW_MS = 60 * 1000;
-const POST_RATE_LIMIT = 20;
+const POST_RATE_LIMIT = 200;
 const GET_RATE_LIMIT = 1200;
 const MAX_TRACKED_RATE_KEYS = 1000;
 
@@ -162,11 +164,17 @@ export async function GET(
   const session = await loadSession(code);
   if (!session) return jsonError("Test sa tim kodom ne postoji.", 404);
 
-  const studentRows = await db
-    .select({ id: students.id, name: students.name })
-    .from(students)
-    .where(and(eq(students.classId, session.classId), eq(students.active, true)))
-    .orderBy(students.name);
+  // Završen test: stari kod ne smije više otkrivati spisak razreda ni veze
+  // uređaja. `me` ostaje, da učenik koji je radio test vidi da je predan.
+  const closed = session.status === "closed";
+
+  const studentRows = closed
+    ? []
+    : await db
+        .select({ id: students.id, name: students.name })
+        .from(students)
+        .where(and(eq(students.classId, session.classId), eq(students.active, true)))
+        .orderBy(students.name);
 
   const attemptRows = await db
     .select({
@@ -178,7 +186,7 @@ export async function GET(
     .from(attempts)
     .where(eq(attempts.sessionId, session.sessionId));
 
-  const bindingRows = await listClassDeviceBindings(session.classId);
+  const bindingRows = closed ? [] : await listClassDeviceBindings(session.classId);
 
   const taken = new Set(attemptRows.map((attempt) => attempt.studentId));
   const mine = attemptRows.find(

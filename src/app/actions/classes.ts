@@ -1,11 +1,11 @@
 "use server";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { classes, grades, studentDevices, students } from "@/db/schema";
-import { TERMS, currentSchoolYear } from "@/lib/format";
+import { classes, studentDevices, students } from "@/db/schema";
+import { currentSchoolYear } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
 
 async function loadOwnedClass(classId: string) {
@@ -154,63 +154,4 @@ export async function activateStudentAction(studentId: string): Promise<void> {
 
   await db.update(students).set({ active: true }).where(eq(students.id, studentId));
   revalidatePath(`/teacher/classes/${student.classId}`);
-}
-
-export async function addGradeAction(formData: FormData): Promise<void> {
-  const user = await requireUser();
-  const classId = String(formData.get("classId") ?? "");
-  const studentId = String(formData.get("studentId") ?? "");
-  const term = String(formData.get("term") ?? "");
-  const value = Number(formData.get("value"));
-  const note = String(formData.get("note") ?? "").trim().slice(0, 200);
-
-  const { row: cls } = await loadOwnedClass(classId);
-
-  if (!Number.isInteger(value) || value < 1 || value > 5) {
-    redirect(`/teacher/classes/${classId}/grades?error=ocjena`);
-  }
-  if (!TERMS.includes(term as (typeof TERMS)[number])) {
-    redirect(`/teacher/classes/${classId}/grades?error=polugodiste`);
-  }
-
-  const [student] = await db
-    .select({ id: students.id })
-    .from(students)
-    .where(and(eq(students.id, studentId), eq(students.classId, cls.id)))
-    .limit(1);
-
-  if (!student) {
-    redirect(`/teacher/classes/${classId}/grades?error=ucenik`);
-  }
-
-  await db.insert(grades).values({
-    studentId: student.id,
-    classId: cls.id,
-    term,
-    value,
-    note,
-    createdBy: user.id,
-  });
-
-  revalidatePath(`/teacher/classes/${classId}/grades`);
-}
-
-export async function deleteGradeAction(gradeId: string): Promise<void> {
-  const user = await requireUser();
-  const [grade] = await db
-    .select({
-      id: grades.id,
-      classId: grades.classId,
-      teacherId: classes.teacherId,
-    })
-    .from(grades)
-    .innerJoin(classes, eq(grades.classId, classes.id))
-    .where(eq(grades.id, gradeId))
-    .limit(1);
-
-  if (!grade) return;
-  if (user.role !== "admin" && grade.teacherId !== user.id) return;
-
-  await db.delete(grades).where(eq(grades.id, gradeId));
-  revalidatePath(`/teacher/classes/${grade.classId}/grades`);
 }

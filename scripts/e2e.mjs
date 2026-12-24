@@ -1,9 +1,11 @@
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { assertLocalAppUrl } from '../tests/browser/local-app-url.mjs';
 
 mkdirSync('.screenshots', { recursive: true });
 
-const BASE = 'http://localhost:3000';
+// Skripta upisuje podatke, pa gađa samo aplikaciju na ovom računaru.
+const BASE = assertLocalAppUrl(process.env.BASE_URL || 'http://localhost:3000');
 const QUIZ_TITLE = `Test iz hadisa — e2e ${Date.now().toString().slice(-5)}`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 

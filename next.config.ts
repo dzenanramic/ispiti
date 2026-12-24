@@ -7,6 +7,10 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   poweredByHeader: false,
   allowedDevOrigins: ["127.0.0.1"],
+  experimental: {
+    // Važi za sve Server Actions; AI uvoz šalje dokumente (vidi lib/upload-limit.ts).
+    serverActions: { bodySizeLimit: "4mb" },
+  },
   turbopack: {
     root: process.cwd(),
     rules: {

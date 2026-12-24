@@ -24,6 +24,7 @@ export async function POST(
       attemptReason: attempts.submitReason,
       leaveCount: attempts.leaveCount,
       sessionStatus: sessions.status,
+      startedAt: sessions.startedAt,
       endsAt: sessions.endsAt,
       quizId: sessions.quizId,
     })
@@ -37,6 +38,9 @@ export async function POST(
     return Response.json({ ok: true, reason: row.attemptReason });
   }
   if (row.sessionStatus === "lobby") return jsonError("Test još nije počeo.", 409);
+  if (row.sessionStatus === "closed" && !row.startedAt) {
+    return jsonError("Test je otkazan.", 409);
+  }
 
   // Klijent predaje sa razlogom; server provjerava da razlog ima smisla.
   // `time` prije isteka tretira se kao obična predaja. Ako je klijent

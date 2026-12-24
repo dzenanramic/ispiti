@@ -25,7 +25,7 @@ import type { CSSProperties } from "react";
 import { clsx } from "clsx";
 import { MatchingPairs } from "@/components/MatchingPairs";
 import { MultiBlankHadith } from "@/components/MultiBlankHadith";
-import { formatDuration } from "@/lib/format";
+import { formatDuration, pluralBs } from "@/lib/format";
 import { countBlanks, splitClozePrompt } from "@/lib/parse-questions";
 
 type Phase =
@@ -68,7 +68,9 @@ type AttemptQuestion = {
   type: "tf" | "single" | "cloze" | "cloze_multi" | "matching";
   prompt: string;
   options: string[];
-  pairs?: { left: string; right: string }[];
+  /** Samo za `matching`: lijeva kolona i (već izmiješana) desna. */
+  left?: string[];
+  right?: string[];
   position: number;
 };
 
@@ -146,6 +148,8 @@ type LocalAnswerStore = {
   answers: Record<string, AnswerValue>;
   pending: string[];
   updatedAt: number;
+  /** 2 = povezivanje u prikazanim indeksima; stare kopije nemaju oznaku. */
+  version?: 2;
 };
 
 function answersStorageKey(token: string): string {
@@ -179,6 +183,7 @@ function writeLocalAnswers(
       answers,
       pending: [...pending],
       updatedAt: Date.now(),
+      version: 2,
     };
     window.localStorage.setItem(answersStorageKey(token), JSON.stringify(payload));
   } catch {
@@ -234,6 +239,8 @@ export function StudentApp({ code }: { code: string }) {
   const [claiming, setClaiming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submittedReason, setSubmittedReason] = useState<string | null>(null);
+  /** Odgovori bez potvrde servera; prikazuje se kad je pokušaj gotov. */
+  const [unsentCount, setUnsentCount] = useState(0);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">(
     "idle",
   );
@@ -248,7 +255,11 @@ export function StudentApp({ code }: { code: string }) {
   const pendingLocal = useRef<Set<string>>(new Set());
   const answersRef = useRef<Record<string, AnswerValue>>({});
   const hydratedTokenRef = useRef<string | null>(null);
+  const droppedTokenRef = useRef<string | null>(null);
+  const refreshJoinRef = useRef<() => Promise<void>>(async () => {});
   const submittingRef = useRef(false);
+  /** Dijalog "Predati test?" je otvoren. Ne blokira automatsku predaju. */
+  const confirmingRef = useRef(false);
   const phaseRef = useRef<Phase>("loading");
   const leftRef = useRef(false);
   const autoSubmitTriedRef = useRef<string | null>(null);
@@ -286,7 +297,7 @@ export function StudentApp({ code }: { code: string }) {
     if (!Object.prototype.hasOwnProperty.call(answers, question.id)) return false;
     const value = answers[question.id];
     if (question.type === "matching") {
-      const count = (question.pairs ?? []).length;
+      const count = (question.left ?? []).length;
       if (!Array.isArray(value) || count === 0) return false;
       return value.length >= count && value.slice(0, count).every((i) => i >= 0);
     }
@@ -297,8 +308,10 @@ export function StudentApp({ code }: { code: string }) {
   };
   const answeredCount = questions.filter(isAnswered).length;
   const isAnsweredRef = useRef(isAnswered);
+  const questionsRef = useRef(questions);
   useEffect(() => {
     isAnsweredRef.current = isAnswered;
+    questionsRef.current = questions;
   });
 
   const remainingMs = deadline
@@ -326,6 +339,7 @@ export function StudentApp({ code }: { code: string }) {
 
       setSaveState("saving");
       for (const [questionId, value] of [...failedAnswers.current.entries()]) {
+        if (!failedAnswers.current.has(questionId)) continue; // pokušaj je gotov
         // Ako je učenik u međuvremenu promijenio odgovor, ne šalji stari.
         if (answersRef.current[questionId] !== value) {
           failedAnswers.current.delete(questionId);
@@ -335,7 +349,7 @@ export function StudentApp({ code }: { code: string }) {
           const response = await fetch(`/api/attempt/${token}/answer`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ questionId, value }),
+            body: JSON.stringify({ questionId, value, indices: "displayed" }),
           });
           if (!response.ok) throw new Error("save");
           if (answersRef.current[questionId] === value) {
@@ -347,10 +361,28 @@ export function StudentApp({ code }: { code: string }) {
         }
       }
       writeLocalAnswers(token, answersRef.current, pendingLocal.current);
+      setUnsentCount(pendingLocal.current.size);
       setSaveState(failedAnswers.current.size > 0 ? "error" : "saved");
     },
     [attemptToken],
   );
+
+  /**
+   * Pokušaj je gotov: ništa se više ne šalje. Lokalna kopija ostaje ako neki
+   * odgovor nije potvrđen, da upozorenje preživi reload (briše se poslije 24h).
+   */
+  const endAttempt = useCallback((token: string) => {
+    if (hydratedTokenRef.current !== token) {
+      const local = readLocalAnswers(token);
+      answersRef.current = local?.answers ?? {};
+      pendingLocal.current = new Set(local?.pending);
+      hydratedTokenRef.current = token;
+    }
+    failedAnswers.current.clear();
+    if (pendingLocal.current.size === 0) clearLocalAnswers(token);
+    clearLeft(token);
+    setUnsentCount(pendingLocal.current.size);
+  }, []);
 
   const loadAttempt = useCallback(
     async (token: string) => {
@@ -358,7 +390,10 @@ export function StudentApp({ code }: { code: string }) {
         const response = await fetch(`/api/attempt/${token}`, {
           cache: "no-store",
         });
+        // Zakašnjeli odgovor za odbačen pokušaj ne smije vratiti stari ekran.
+        if (droppedTokenRef.current === token) return;
         if (response.status === 404) {
+          droppedTokenRef.current = token;
           window.localStorage.removeItem(attemptStorageKey(code));
           clearLocalAnswers(token);
           clearLeft(token);
@@ -367,8 +402,13 @@ export function StudentApp({ code }: { code: string }) {
           pendingLocal.current.clear();
           answersRef.current = {};
           setAnswers({});
+          setUnsentCount(0);
           setAttemptToken(null);
+          // Stari spisak imena više ne važi. "pick" bez `join` prikazuje
+          // učitavanje, a anketiranje ponavlja zahtjev ako ovaj ne uspije.
+          setJoin(null);
           setPhase("pick");
+          void refreshJoinRef.current();
           return;
         }
         const data = (await response.json()) as AttemptResponse;
@@ -376,18 +416,14 @@ export function StudentApp({ code }: { code: string }) {
 
         if (data.status === "submitted") {
           submittedRef.current = true;
-          hydratedTokenRef.current = token;
-          clearLocalAnswers(token);
-          clearLeft(token);
+          endAttempt(token);
           setSubmittedReason(data.submitReason ?? null);
           setAttempt(data);
           setPhase("submitted");
           return;
         }
         if (data.status === "closed") {
-          hydratedTokenRef.current = token;
-          clearLocalAnswers(token);
-          clearLeft(token);
+          endAttempt(token);
           setPhase("closed");
           return;
         }
@@ -404,6 +440,11 @@ export function StudentApp({ code }: { code: string }) {
 
         if (hydratedTokenRef.current !== token) {
           const validIds = new Set((data.questions ?? []).map((question) => question.id));
+          const matchingIds = new Set(
+            (data.questions ?? [])
+              .filter((question) => question.type === "matching")
+              .map((question) => question.id),
+          );
           const serverAnswers: Record<string, AnswerValue> = {};
           for (const saved of data.saved ?? []) {
             if (validIds.has(saved.questionId)) {
@@ -419,6 +460,8 @@ export function StudentApp({ code }: { code: string }) {
           if (local) {
             for (const [questionId, value] of Object.entries(local.answers)) {
               if (!validIds.has(questionId)) continue;
+              // Stara kopija povezivanja ima izvorne indekse: ne koristi je.
+              if (local.version !== 2 && matchingIds.has(questionId)) continue;
               const wasPending = local.pending.includes(questionId);
               const hasServer = Object.prototype.hasOwnProperty.call(
                 serverAnswers,
@@ -458,7 +501,7 @@ export function StudentApp({ code }: { code: string }) {
         if (phaseRef.current === "loading") setPhase("error");
       }
     },
-    [code, retrySaves],
+    [code, retrySaves, endAttempt],
   );
 
   const refreshJoin = useCallback(async () => {
@@ -472,6 +515,13 @@ export function StudentApp({ code }: { code: string }) {
       if (response.status === 404) {
         setError("Test sa tim kodom ne postoji. Provjeri kod kod nastavnika.");
         setPhase("error");
+        return;
+      }
+      if (!response.ok) {
+        // Npr. 429: tijelo nije spisak, pa ne smije zamijeniti postojeći `join`.
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        setError(body?.error ?? "Server trenutno ne odgovara. Pokušaj ponovo.");
+        if (phaseRef.current === "loading") setPhase("error");
         return;
       }
       const data = (await response.json()) as JoinResponse;
@@ -513,6 +563,7 @@ export function StudentApp({ code }: { code: string }) {
 
   // Prvo učitavanje i ulazak u sesiju.
   useEffect(() => {
+    refreshJoinRef.current = refreshJoin;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- učitavanje sa servera
     void refreshJoin();
   }, [deviceToken, refreshJoin]);
@@ -581,6 +632,8 @@ export function StudentApp({ code }: { code: string }) {
   // Kad se veza vrati, pošalji odgovore koji su ostali nespremljeni.
   useEffect(() => {
     const retryOnOnline = () => {
+      // Poslije kraja testa se zakašnjeli odgovori ne šalju ponovo.
+      if (phaseRef.current !== "active") return;
       if (attemptToken && failedAnswers.current.size > 0) {
         void retrySaves(attemptToken);
       }
@@ -658,7 +711,7 @@ export function StudentApp({ code }: { code: string }) {
         const response = await fetch(`/api/attempt/${attemptToken}/answer`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questionId: question.id, value }),
+          body: JSON.stringify({ questionId: question.id, value, indices: "displayed" }),
         });
         if (!response.ok) throw new Error("save");
         if (answersRef.current[question.id] === value) {
@@ -666,16 +719,23 @@ export function StudentApp({ code }: { code: string }) {
           pendingLocal.current.delete(question.id);
         }
       } catch {
-        if (answersRef.current[question.id] === value) {
+        if (
+          hydratedTokenRef.current === attemptToken &&
+          answersRef.current[question.id] === value
+        ) {
           failedAnswers.current.set(question.id, value);
           pendingLocal.current.add(question.id);
         }
       } finally {
-        writeLocalAnswers(
-          attemptToken,
-          answersRef.current,
-          pendingLocal.current,
-        );
+        // Pokušaj je u međuvremenu poništen (404): ne oživljavaj ga.
+        if (hydratedTokenRef.current === attemptToken) {
+          writeLocalAnswers(
+            attemptToken,
+            answersRef.current,
+            pendingLocal.current,
+          );
+          setUnsentCount(pendingLocal.current.size);
+        }
         pendingSaves.current -= 1;
         if (pendingSaves.current === 0) {
           setSaveState(failedAnswers.current.size > 0 ? "error" : "saved");
@@ -694,20 +754,29 @@ export function StudentApp({ code }: { code: string }) {
       }
 
       if (!auto) {
-        const unansweredIndexes = questions
-          .map((question, index) => index)
-          .filter((index) => !isAnsweredRef.current(questions[index]));
-        if (unansweredIndexes.length > 0) {
-          submittingRef.current = true;
+        if (confirmingRef.current) return false;
+        const unanswered = questionsRef.current.flatMap((question, index) =>
+          isAnsweredRef.current(question) ? [] : [index + 1],
+        );
+        if (unanswered.length > 0) {
+          confirmingRef.current = true;
           const confirmed = await new Promise<boolean>((resolve) => {
             confirmResolverRef.current = resolve;
-            setConfirmSubmit(unansweredIndexes.map((index) => index + 1));
+            setConfirmSubmit(unanswered);
           });
-          if (!confirmed) {
-            submittingRef.current = false;
-            return false;
+          confirmingRef.current = false;
+          if (!confirmed) return false;
+          // Automatska predaja je mogla krenuti dok je dijalog bio otvoren.
+          if (submittingRef.current || submittedRef.current) {
+            return submittedRef.current;
           }
         }
+      } else if (confirmResolverRef.current) {
+        // Automatska predaja (vrijeme ili napuštanje) zatvara dijalog.
+        confirmResolverRef.current(false);
+        confirmResolverRef.current = null;
+        setConfirmSubmit(null);
+        setClosingConfirm(false);
       }
 
       submittingRef.current = true;
@@ -741,9 +810,7 @@ export function StudentApp({ code }: { code: string }) {
           reason?: string;
         } | null;
         if (!response.ok) throw new Error("submit");
-        pendingLocal.current.clear();
-        clearLocalAnswers(attemptToken);
-        clearLeft(attemptToken);
+        endAttempt(attemptToken);
         setSubmittedReason(data?.reason ?? reason);
         setPhase("submitted");
         return true;
@@ -755,7 +822,7 @@ export function StudentApp({ code }: { code: string }) {
         return false;
       }
     },
-    [attemptToken, questions.length, answeredCount, retrySaves],
+    [attemptToken, retrySaves, endAttempt],
   );
 
   // Automatska predaja kad istekne vrijeme.
@@ -902,6 +969,21 @@ export function StudentApp({ code }: { code: string }) {
     }, 160);
   }
 
+  // "možda": odgovor je mogao stići, a da se potvrda izgubila.
+  const unsentWarning =
+    unsentCount > 0 ? (
+      <span role="alert" className="font-semibold text-pencil">
+        {unsentCount}{" "}
+        {pluralBs(
+          unsentCount,
+          "odgovor možda nije stigao",
+          "odgovora možda nisu stigla",
+          "odgovora možda nije stiglo",
+        )}{" "}
+        — javi se nastavniku.
+      </span>
+    ) : null;
+
   useEffect(() => {
     if (!confirmSubmit) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -929,10 +1011,13 @@ export function StudentApp({ code }: { code: string }) {
       </header>
 
       <main className="page-enter mx-auto flex w-full max-w-lg flex-1 flex-col px-4 py-5">
-        {phase === "loading" ? (
+        {phase === "loading" || (phase === "pick" && !join) ? (
           <div className="flex flex-1 flex-col items-center justify-center py-16 text-muted">
             <Loader2 className="h-6 w-6 animate-spin" />
             <p className="mt-3 text-sm">Učitavam test…</p>
+            {phase === "pick" && error ? (
+              <p role="alert" className="mt-2 text-xs text-pencil">{error}</p>
+            ) : null}
           </div>
         ) : null}
 
@@ -963,8 +1048,8 @@ export function StudentApp({ code }: { code: string }) {
             <Clock className="mx-auto h-9 w-9 text-muted" />
             <h1 className="mt-3 text-lg font-semibold">Test je završen</h1>
             <p className="mt-1.5 text-sm leading-relaxed text-muted">
-              Vrijeme za ovaj test je prošlo. Ako si predao odgovore, oni su
-              sačuvani.
+              Vrijeme za ovaj test je prošlo.{" "}
+              {unsentWarning ?? "Ako si predao odgovore, oni su sačuvani."}
             </p>
           </div>
         ) : null}
@@ -976,7 +1061,8 @@ export function StudentApp({ code }: { code: string }) {
             </span>
             <h1 className="mt-4 text-xl font-semibold">Test je predan</h1>
             <p className="mt-2 text-sm leading-relaxed text-muted">
-              Odgovori su sačuvani. Ne možeš ih više mijenjati.
+              {unsentWarning ?? "Odgovori su sačuvani."} Ne možeš ih više
+              mijenjati.
               <br />
               Možeš zatvoriti stranicu.
             </p>
@@ -1233,13 +1319,13 @@ export function StudentApp({ code }: { code: string }) {
                             {question.prompt}
                           </p>
                           <MatchingPairs
-                            prompt={question.prompt}
-                            pairs={question.pairs ?? []}
+                            left={question.left ?? []}
+                            right={question.right ?? []}
                             value={
                               Array.isArray(value)
                                 ? value
                                 : Array.from(
-                                    { length: (question.pairs ?? []).length },
+                                    { length: (question.left ?? []).length },
                                     () => -1,
                                   )
                             }

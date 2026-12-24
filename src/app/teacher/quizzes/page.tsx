@@ -8,7 +8,9 @@ import { classes, questions, quizzes, sessions } from "@/db/schema";
 import { archiveQuizAction, duplicateQuizAction, restoreQuizAction } from "@/app/actions/quizzes";
 import { startQuizSessionAction } from "@/app/actions/sessions";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
+import { DurationOptions } from "@/components/DurationOptions";
 import { EmptyState, PageHeader } from "@/components/ui";
+import { DEFAULT_DURATION_SECONDS } from "@/lib/durations";
 import { formatDate, questionWord } from "@/lib/format";
 import { requireUser } from "@/lib/guard";
 
@@ -132,10 +134,17 @@ export default async function QuizzesPage({
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   {quiz.classId ? (
-                    <form action={startQuizSessionAction}>
+                    <form action={startQuizSessionAction} className="flex items-center gap-1.5">
                       <input type="hidden" name="quizId" value={quiz.id} />
                       <input type="hidden" name="classId" value={quiz.classId} />
-                      <input type="hidden" name="duration" value="300" />
+                      <select
+                        name="duration"
+                        defaultValue={DEFAULT_DURATION_SECONDS}
+                        aria-label={`Trajanje testa: ${quiz.title}`}
+                        className="select !w-auto !py-1.5 text-xs"
+                      >
+                        <DurationOptions />
+                      </select>
                       <input
                         type="hidden"
                         name="fallback"
@@ -170,7 +179,7 @@ export default async function QuizzesPage({
                   )}
 
                   <ConfirmSubmit
-                    action={() => archiveQuizWithGuard(quiz.id)}
+                    action={archiveQuizWithGuard.bind(null, quiz.id)}
                     message={`Arhivirati kviz „${quiz.title}"? Neće se više prikazivati pri otvaranju testa.`}
                     className="btn btn-ghost !min-h-8 !p-1.5 text-muted hover:text-pencil"
                     title="Arhiviraj kviz"
