@@ -25,6 +25,8 @@ export type AnswerValue = boolean | number | number[];
 /** Par za povezivanje. */
 export type QuestionPair = { left: string; right: string };
 
+// Svaka tabela mora imati `.enableRLS()`: Supabase inače izlaže `public` šemu
+// kroz javni API. Aplikacija se spaja kao vlasnik tabela, pa je RLS ne ograničava.
 export const teachers = pgTable("teachers", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull().unique(),
@@ -35,7 +37,7 @@ export const teachers = pgTable("teachers", {
     .notNull()
     .defaultNow(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}).enableRLS();
 
 export const classes = pgTable("classes", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -45,7 +47,7 @@ export const classes = pgTable("classes", {
   name: text("name").notNull(),
   schoolYear: text("school_year").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}).enableRLS();
 
 export const students = pgTable(
   "students",
@@ -59,7 +61,7 @@ export const students = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("students_class_idx").on(table.classId)],
-);
+).enableRLS();
 
 export const quizzes = pgTable(
   "quizzes",
@@ -84,7 +86,7 @@ export const quizzes = pgTable(
     index("quizzes_teacher_idx").on(table.teacherId),
     index("quizzes_class_idx").on(table.classId),
   ],
-);
+).enableRLS();
 
 export const questions = pgTable(
   "questions",
@@ -104,7 +106,7 @@ export const questions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("questions_quiz_idx").on(table.quizId)],
-);
+).enableRLS();
 
 export const sessions = pgTable(
   "sessions",
@@ -136,7 +138,7 @@ export const sessions = pgTable(
       .on(table.classId)
       .where(sql`${table.status} IN ('lobby', 'active')`),
   ],
-);
+).enableRLS();
 
 /**
  * Trajna veza učenika i uređaja za jedno odjeljenje. Za razliku od
@@ -168,7 +170,7 @@ export const studentDevices = pgTable(
     uniqueIndex("student_devices_class_device_idx").on(table.classId, table.deviceToken),
     uniqueIndex("student_devices_class_student_idx").on(table.classId, table.studentId),
   ],
-);
+).enableRLS();
 
 export const attempts = pgTable(
   "attempts",
@@ -205,7 +207,7 @@ export const attempts = pgTable(
       sql`${table.gradeOverride} IS NULL OR ${table.gradeOverride} BETWEEN 1 AND 5`,
     ),
   ],
-);
+).enableRLS();
 
 export const answers = pgTable(
   "answers",
@@ -229,7 +231,7 @@ export const answers = pgTable(
   (table) => [
     uniqueIndex("answers_attempt_question_idx").on(table.attemptId, table.questionId),
   ],
-);
+).enableRLS();
 
 export const grades = pgTable(
   "grades",
@@ -250,4 +252,4 @@ export const grades = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("grades_student_idx").on(table.studentId)],
-);
+).enableRLS();

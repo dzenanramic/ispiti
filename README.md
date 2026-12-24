@@ -167,10 +167,12 @@ prikazati „AI uvoz nije podešen“, a sve ostalo radi.
 
 ### Demo nalozi
 
-| Uloga | Email | Lozinka |
-|---|---|---|
-| Nastavnik | `profesor@ispiti.local` | `profesor123` |
-| Administrator | `admin@ispiti.local` | `admin123` |
+Samo za lokalni razvoj. Lozinke ispiše `npm run db:seed`; ako ovi nalozi postoje na produkciji, odmah im promijeni lozinku (stranica „Nalog“ ili `npm run db:password`).
+
+| Uloga | Email |
+|---|---|
+| Nastavnik | `profesor@ispiti.local` |
+| Administrator | `admin@ispiti.local` |
 
 Demo podaci: 3. i 4. razred, po 20 učenika, po dva kviza za svaki razred (različita pitanja), četiri završena testa i otvorena sesija `TEST22` (3. razred) za probu učeničkog toka.
 
